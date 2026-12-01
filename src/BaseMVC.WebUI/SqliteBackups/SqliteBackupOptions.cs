@@ -8,9 +8,9 @@ public sealed class SqliteBackupOptions
 
     public string? ArchiveDirectory { get; set; }
 
-    public int IntervalHours { get; set; } = 24;
+    public int IntervalHours { get; set; } = 168;
 
-    public int RetentionDays { get; set; } = 7;
+    public int RetentionDays { get; set; } = 14;
 
     public void Validate()
     {

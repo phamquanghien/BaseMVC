@@ -238,9 +238,9 @@ fails, the failure is logged and the next scheduled run retries it.
 ## SQLite backups and restore
 
 Automated SQLite backups are enabled by default. The application creates an
-online, consistent database backup at startup and every 24 hours, verifies
+online, consistent database backup at startup and every 168 hours (weekly), verifies
 each backup with SQLite `integrity_check`, and removes backups older than
-seven days from both local and configured archive storage. Configure the
+14 days from both local and configured archive storage. Configure the
 service with `SqliteBackup__Enabled`,
 `SqliteBackup__Directory`, `SqliteBackup__IntervalHours`, and
 `SqliteBackup__RetentionDays`. The directory must be dedicated to BaseMVC
@@ -260,7 +260,7 @@ against host or volume loss. When multiple application instances run, use a
 single designated backup worker or external coordination and shared storage
 to avoid redundant backup sets. With automated backups enabled,
 `/health/ready` also checks backup-directory write access and requires a
-verified backup newer than two backup intervals (48 hours with the default
+verified backup newer than two backup intervals (14 days with the default
 schedule). A failing check returns HTTP 503 and logs a diagnostic message;
 the latest backup attempt failing also marks readiness unhealthy immediately.
 Configure external monitoring to alert on non-200 readiness responses. If
