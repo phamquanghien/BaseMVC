@@ -1,0 +1,50 @@
+@using Microsoft.AspNetCore.Authorization
+@inject IAuthorizationService AuthorizationService
+@{
+    ViewData["Title"] = "Sao lưu và khôi phục";
+    var canBackup = (await AuthorizationService.AuthorizeAsync(User, "Permissions.Database.Backup")).Succeeded;
+    var canRestore = (await AuthorizationService.AuthorizeAsync(User, "Permissions.Database.Restore")).Succeeded;
+}
+
+<section class="space-y-6">
+    <div>
+        <h1 class="text-3xl font-bold">Sao lưu và khôi phục cơ sở dữ liệu</h1>
+        <p class="mt-2 text-base-content/70">File sao lưu chứa toàn bộ dữ liệu, bao gồm tài khoản và phân quyền. Hãy lưu file ở nơi an toàn.</p>
+    </div>
+    @if (ViewData["Error"] is string error)
+    {
+        <div class="alert alert-error" role="alert">@error</div>
+    }
+    @if (canBackup)
+    {
+        <div class="card border border-base-300 bg-base-100 shadow-sm">
+            <div class="card-body">
+                <h2 class="card-title">Sao lưu</h2>
+                <p>Tải xuống bản sao nhất quán của cơ sở dữ liệu hiện tại.</p>
+                <form asp-controller="DatabaseBackup" asp-action="Download" method="post">
+                    <button class="btn btn-primary" type="submit">Tải file sao lưu</button>
+                </form>
+            </div>
+        </div>
+    }
+    @if (canRestore)
+    {
+        <div class="card border border-base-300 bg-base-100 shadow-sm">
+            <div class="card-body">
+                <h2 class="card-title">Khôi phục</h2>
+                <div class="alert alert-warning">
+                    Thao tác này thay thế toàn bộ dữ liệu hiện tại, kể cả tài khoản, quyền và nhật ký. Các thay đổi sau thời điểm sao lưu sẽ mất. Nếu có nhiều instance, hãy dừng tất cả instance khác trước khi thực hiện.
+                </div>
+                <p>Chỉ sử dụng file SQLite có cấu trúc và phiên bản migration khớp với hệ thống hiện tại. Tổng dung lượng tải lên tối đa 1 GiB; máy chủ hoặc proxy có thể giới hạn thấp hơn.</p>
+                <form asp-controller="DatabaseBackup" asp-action="Restore" method="post" enctype="multipart/form-data"
+                      onsubmit="return confirm('Toàn bộ dữ liệu hiện tại sẽ bị thay thế. Bạn chắc chắn muốn khôi phục?');">
+                    <label class="form-control">
+                        <span class="label"><span class="label-text">File cơ sở dữ liệu</span></span>
+                        <input class="file-input file-input-bordered w-full" type="file" name="database" accept=".db,.sqlite,.sqlite3" required />
+                    </label>
+                    <button class="btn btn-error mt-4" type="submit">Khôi phục dữ liệu</button>
+                </form>
+            </div>
+        </div>
+    }
+</section>

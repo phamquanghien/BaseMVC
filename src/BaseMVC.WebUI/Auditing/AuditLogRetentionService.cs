@@ -1,11 +1,13 @@
 using BaseMVC.Infrastructure.Persistence;
+using BaseMVC.Infrastructure.DatabaseBackups;
 using Microsoft.EntityFrameworkCore;
 
 namespace BaseMVC.WebUI.Auditing;
 
 public sealed class AuditLogRetentionService(
     IServiceScopeFactory scopeFactory,
-    ILogger<AuditLogRetentionService> logger) : BackgroundService
+    ILogger<AuditLogRetentionService> logger,
+    DatabaseOperationGate gate) : BackgroundService
 {
     public const int RetentionDays = 90;
     private static readonly TimeSpan CleanupInterval = TimeSpan.FromHours(24);
@@ -14,6 +16,7 @@ public sealed class AuditLogRetentionService(
         DateTimeOffset utcNow,
         CancellationToken cancellationToken = default)
     {
+        await using var lease = await gate.EnterReadAsync(cancellationToken);
         var cutoffUtc = utcNow.ToUniversalTime().AddDays(-RetentionDays);
         await using var scope = scopeFactory.CreateAsyncScope();
         var dbContext = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();

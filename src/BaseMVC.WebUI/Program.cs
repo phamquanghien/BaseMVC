@@ -1,8 +1,9 @@
 using BaseMVC.Infrastructure;
 using BaseMVC.Application.Accounts;
 using BaseMVC.Infrastructure.Identity;
-using BaseMVC.WebUI.SqliteBackups;
 using BaseMVC.WebUI.Auditing;
+using BaseMVC.WebUI.Controllers.Admin;
+using BaseMVC.Infrastructure.DatabaseBackups;
 using BaseMVC.WebUI.Email;
 using BaseMVC.WebUI.HealthChecks;
 using BaseMVC.WebUI.Security;
@@ -50,14 +51,6 @@ builder.Services.AddSingleton<IEmailSender, SmtpEmailSender>();
 builder.Services.AddSingleton<IPasswordResetEmailSender>(serviceProvider =>
     serviceProvider.GetRequiredService<IEmailSender>());
 builder.Services.AddHostedService<AuditLogRetentionService>();
-builder.Services
-    .AddOptions<SqliteBackupOptions>()
-    .Bind(builder.Configuration.GetSection("SqliteBackup"))
-    .Validate(options => IsValidBackupOptions(options), "SQLite backup configuration is invalid.")
-    .ValidateOnStart();
-builder.Services.AddSingleton<SqliteBackupStatus>();
-builder.Services.AddSingleton<IBackupArchiveStore, FileSystemBackupArchiveStore>();
-builder.Services.AddHostedService<SqliteDatabaseBackupService>();
 builder.Services.AddRateLimiter(options =>
 {
     var accountRateLimits = builder.Configuration
@@ -130,12 +123,6 @@ builder.Services
         () => HealthCheckResult.Healthy(),
         tags: ["live"])
     .AddCheck<SqliteReadinessHealthCheck>("sqlite", tags: ["ready"]);
-if (builder.Configuration.GetSection("SqliteBackup").Get<SqliteBackupOptions>()?.Enabled ?? true)
-{
-    builder.Services
-        .AddHealthChecks()
-        .AddCheck<SqliteBackupHealthCheck>("sqlite-backup", tags: ["ready"]);
-}
 
 var app = builder.Build();
 _ = app.Services.GetRequiredService<IOptions<ForwardedHeadersOptions>>().Value;
@@ -176,6 +163,15 @@ app.Use(async (context, next) =>
     await next();
 });
 app.UseRouting();
+app.Use(async (context, next) =>
+{
+    var gate = context.RequestServices.GetRequiredService<DatabaseOperationGate>();
+    var restore = context.GetEndpoint()?.Metadata.GetMetadata<DatabaseRestoreOperationAttribute>() is not null;
+    await using var lease = restore
+        ? await gate.EnterWriteAsync(context.RequestAborted)
+        : await gate.EnterReadAsync(context.RequestAborted);
+    await next();
+});
 app.UseRateLimiter();
 app.UseAuthentication();
 app.UseAuthorization();
@@ -203,19 +199,6 @@ app.Run();
 
 static string GetRateLimitPartitionKey(HttpContext context) =>
     context.Connection.RemoteIpAddress?.ToString() ?? "unknown";
-
-static bool IsValidBackupOptions(SqliteBackupOptions options)
-{
-    try
-    {
-        options.Validate();
-        return true;
-    }
-    catch (InvalidOperationException)
-    {
-        return false;
-    }
-}
 
 static Task WriteHealthStatusAsync(HttpContext context, HealthReport report)
 {

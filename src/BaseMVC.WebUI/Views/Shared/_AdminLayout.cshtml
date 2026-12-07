@@ -70,6 +70,10 @@
                                     {
                                         <li><a asp-area="" asp-controller="Audit" asp-action="Index" class="@(IsActive(ViewContext, "Audit") ? "menu-active" : "")">@Icon("audit") Nhật ký</a></li>
                                     }
+                                    @if (access.Database)
+                                    {
+                                        <li><a asp-area="" asp-controller="DatabaseBackup" asp-action="Index" class="@(IsActive(ViewContext, "DatabaseBackup") ? "menu-active" : "")">@Icon("data") Sao lưu và khôi phục</a></li>
+                                    }
                                 </ul>
                             </details>
                         </li>

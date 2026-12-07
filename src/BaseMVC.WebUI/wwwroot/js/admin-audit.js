@@ -56,6 +56,8 @@
     ExamStatusChanged: "Chuyển trạng thái kỳ thi",
     ExamCandidatesImported: "Import danh sách thi",
     ExamResultsImported: "Import kết quả thi",
+    DatabaseBackup: "Sao lưu cơ sở dữ liệu",
+    DatabaseRestore: "Khôi phục cơ sở dữ liệu",
   };
   const outcomeLabels = {
     Succeeded: "Thành công",

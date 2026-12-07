@@ -24,5 +24,7 @@ public enum AuditEventType
     ExamDeleted,
     ExamStatusChanged,
     ExamCandidatesImported,
-    ExamResultsImported
+    ExamResultsImported,
+    DatabaseBackup,
+    DatabaseRestore
 }

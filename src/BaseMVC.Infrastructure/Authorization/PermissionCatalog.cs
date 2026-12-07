@@ -22,6 +22,8 @@ public static class PermissionCatalog
         new("Access", "Read"),
         new("Access", "Manage"),
         new("Audit", "Read"),
+        new("Database", "Backup"),
+        new("Database", "Restore"),
         new("Faculties", "Read"),
         new("Faculties", "Create"),
         new("Faculties", "Update"),

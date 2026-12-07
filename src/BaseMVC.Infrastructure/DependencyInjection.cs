@@ -9,6 +9,8 @@ using BaseMVC.Application.ExamTypes;
 using BaseMVC.Application.Exams;
 using BaseMVC.Application.Faculties;
 using BaseMVC.Application.Students;
+using BaseMVC.Application.DatabaseBackups;
+using BaseMVC.Infrastructure.DatabaseBackups;
 using BaseMVC.Infrastructure.ExamTypes;
 using BaseMVC.Infrastructure.Exams;
 using BaseMVC.Infrastructure.Faculties;
@@ -45,6 +47,8 @@ public static class DependencyInjection
         services.AddScoped<IStudentImportService, StudentImportService>();
         services.AddScoped<IAuthenticationService, AuthenticationService>();
         services.AddScoped<IAccountPasswordService, AccountPasswordService>();
+        services.AddSingleton<DatabaseOperationGate>();
+        services.AddScoped<IDatabaseBackupService, DatabaseBackupService>();
 
         var connectionString = configuration.GetConnectionString("DefaultConnection");
 

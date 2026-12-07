@@ -71,7 +71,7 @@ connection strings, `SeedAdmin` credentials, SMTP credentials, and trusted
 proxy IPs in the hosting provider's environment configuration or secret store;
 do not add them to this repository or the workflow. Confirm the IIS site is
 configured for ASP.NET Core on .NET 10 and has writable persistent storage for
-the SQLite database and backup directory before enabling production deploys.
+the SQLite database before enabling production deploys.
 Before replacing assemblies, it uploads `app_offline.htm` as a separate FTP
 operation and waits for IIS to release the running application's file locks.
 The marker is excluded from the publish sync and is removed after deployment,
@@ -237,43 +237,25 @@ fails, the failure is logged and the next scheduled run retries it.
 
 ## SQLite backups and restore
 
-Automated SQLite backups are enabled by default. The application creates an
-online, consistent database backup at startup and every 168 hours (weekly), verifies
-each backup with SQLite `integrity_check`, and removes backups older than
-14 days from both local and configured archive storage. Configure the
-service with `SqliteBackup__Enabled`,
-`SqliteBackup__Directory`, `SqliteBackup__IntervalHours`, and
-`SqliteBackup__RetentionDays`. The directory must be dedicated to BaseMVC
-backup files; on Unix-like systems, backup directories and files are restricted
-to the application owner. In production, point the directory to a durable,
-access-controlled, encrypted volume outside the web root. The default local
-directory is `src/BaseMVC.WebUI/App_Data/Backups` and is excluded from Git.
+The admin sidebar's **Hệ thống → Sao lưu và khôi phục** page downloads a
+consistent SQLite snapshot or restores an uploaded SQLite database.
+`Permissions.Database.Backup` and `Permissions.Database.Restore` are separate
+permissions, seeded to SuperAdmin and assignable to other roles. Both actions
+require an anti-forgery token. Files contain sensitive account, permission, and
+application data; protect them in encrypted, access-controlled storage.
 
-To restore, stop every application instance using the database, preserve the
-current database file for investigation, then place a verified
-`basemvc-*.db` backup at the configured `ConnectionStrings__DefaultConnection`
-data source path and ensure the application owner can read and write it.
-Restart the application and verify `/health/ready` and representative
-application data before reopening traffic. Periodically rehearse this process
-using an isolated copy; backups stored on the same host are not protection
-against host or volume loss. When multiple application instances run, use a
-single designated backup worker or external coordination and shared storage
-to avoid redundant backup sets. With automated backups enabled,
-`/health/ready` also checks backup-directory write access and requires a
-verified backup newer than two backup intervals (14 days with the default
-schedule). A failing check returns HTTP 503 and logs a diagnostic message;
-the latest backup attempt failing also marks readiness unhealthy immediately.
-Configure external monitoring to alert on non-200 readiness responses. If
-automated backups are deliberately disabled, this backup readiness check is
-not registered.
+Restore replaces all current data, including accounts, permissions, and audit
+history, and discards changes made since the backup. It accepts only an intact
+database with the same schema and migration history as the running application.
+Back up current data before restoring. Requests and audit retention on this
+instance wait while restore runs; stop all other application instances and
+external database writers before restoring. Review the restored accounts,
+permissions, and application data afterwards. Restoring old Identity state can
+also restore previously valid credentials and sessions. Restore events are
+logged after replacement, so earlier audit history is whatever the file contains.
 
-External archival uses the provider-neutral `IBackupArchiveStore` contract.
-The current `FileSystemBackupArchiveStore` copies the verified backup to the
-optional `SqliteBackup__ArchiveDirectory` path, verifies the copy with SHA-256,
-and uses atomic file placement. Leave this setting unset until a durable
-external location is provisioned. It can point to an access-controlled,
-encrypted network mount; encryption at rest and its keys must be managed by
-that storage provider. Cloud-specific storage adapters are not configured.
-When an archive directory is configured, readiness also requires a writable
-archive with a backup newer than two backup intervals. Restore drills should
-use an archived copy, not only the local backup.
+There are no automatic scheduled backups, retention, archive copies, or backup
+readiness checks. Existing backup files are not deleted. Operators are
+responsible for regular downloads, protected off-host storage, and periodic
+restore drills. Restore requests are limited to 1 GiB including form overhead;
+server/proxy limits may be lower and may need configuration for large uploads.

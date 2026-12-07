@@ -3,7 +3,7 @@ using System.Net.Http.Json;
 using System.Security.Claims;
 using System.Text.RegularExpressions;
 using BaseMVC.Infrastructure.Auditing;
-using BaseMVC.WebUI.SqliteBackups;
+using BaseMVC.Infrastructure.DatabaseBackups;
 using BaseMVC.WebUI.Email;
 using BaseMVC.Infrastructure.Authorization;
 using BaseMVC.Infrastructure.Identity;
@@ -25,8 +25,6 @@ using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
-using Microsoft.Extensions.Diagnostics.HealthChecks;
-using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
@@ -36,6 +34,33 @@ namespace BaseMVC.Infrastructure.Tests.WebUI;
 
 public sealed partial class UserManagementEndpointTests
 {
+    [Fact]
+    public async Task Login_page_and_endpoints_do_not_offer_microsoft_sso()
+    {
+        using var factory = new UserManagementWebApplicationFactory();
+        using var configuredFactory = factory.WithWebHostBuilder(builder =>
+            builder.ConfigureAppConfiguration((_, configuration) => configuration.AddInMemoryCollection(
+                new Dictionary<string, string?>
+                {
+                    ["TENANT_ID"] = "test-tenant",
+                    ["CLIENT_ID"] = "test-client",
+                    ["CLIENT_SECRET"] = "test-secret"
+                })));
+        using var client = configuredFactory.CreateClient(new WebApplicationFactoryClientOptions
+        {
+            AllowAutoRedirect = false
+        });
+
+        var loginPage = await client.GetStringAsync("/Account/Login");
+        Assert.DoesNotContain("Office 365", loginPage, StringComparison.OrdinalIgnoreCase);
+        using var loginResponse = await client.GetAsync("/Account/MicrosoftLogin");
+        using var callbackResponse = await client.GetAsync("/Account/MicrosoftLoginCallback");
+        using var oidcResponse = await client.GetAsync("/signin-oidc");
+        Assert.Equal(HttpStatusCode.NotFound, loginResponse.StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, callbackResponse.StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, oidcResponse.StatusCode);
+    }
+
     [Fact]
     public async Task Application_cookie_uses_secure_defaults_and_sliding_fourteen_day_expiration()
     {
@@ -2017,7 +2042,8 @@ public sealed partial class UserManagementEndpointTests
 
         var retentionService = new AuditLogRetentionService(
             factory.Services.GetRequiredService<IServiceScopeFactory>(),
-            NullLogger<AuditLogRetentionService>.Instance);
+            NullLogger<AuditLogRetentionService>.Instance,
+            factory.Services.GetRequiredService<DatabaseOperationGate>());
         var deletedCount = await retentionService.DeleteExpiredEntriesAsync(nowUtc);
 
         Assert.Equal(1, deletedCount);
@@ -2027,152 +2053,6 @@ public sealed partial class UserManagementEndpointTests
         Assert.False(await verificationContext.AuditLogEntries.AnyAsync(entry => entry.Id == expiredId));
         Assert.True(await verificationContext.AuditLogEntries.AnyAsync(entry => entry.Id == boundaryId));
         Assert.True(await verificationContext.AuditLogEntries.AnyAsync(entry => entry.Id == recentId));
-    }
-
-    [Fact]
-    public async Task Sqlite_backup_is_integrity_checked_restorable_and_prunes_expired_backups()
-    {
-        var testDirectory = Directory.CreateTempSubdirectory("basemvc-backup-test-");
-        try
-        {
-            var sourcePath = Path.Combine(testDirectory.FullName, "source.db");
-            var backupDirectory = Path.Combine(testDirectory.FullName, "backups");
-            var archiveDirectory = Path.Combine(testDirectory.FullName, "archive");
-            var restoredPath = Path.Combine(testDirectory.FullName, "restored.db");
-            var connectionString = new SqliteConnectionStringBuilder
-            {
-                DataSource = sourcePath,
-                Pooling = false
-            }.ToString();
-            await using (var sourceConnection = new SqliteConnection(connectionString))
-            {
-                await sourceConnection.OpenAsync();
-                await using var createProbe = sourceConnection.CreateCommand();
-                createProbe.CommandText =
-                    "CREATE TABLE BackupProbe (Value TEXT NOT NULL); INSERT INTO BackupProbe (Value) VALUES ('restore-verified');";
-                await createProbe.ExecuteNonQueryAsync();
-            }
-
-            var expiredBackupPath = Path.Combine(backupDirectory, "basemvc-expired.db");
-            Directory.CreateDirectory(backupDirectory);
-            await File.WriteAllTextAsync(expiredBackupPath, "expired");
-            File.SetLastWriteTimeUtc(expiredBackupPath, DateTime.UtcNow.AddDays(-8));
-            var expiredArchivePath = Path.Combine(archiveDirectory, "basemvc-expired.db");
-            Directory.CreateDirectory(archiveDirectory);
-            await File.WriteAllTextAsync(expiredArchivePath, "expired");
-            File.SetLastWriteTimeUtc(expiredArchivePath, DateTime.UtcNow.AddDays(-8));
-            var unrelatedFilePath = Path.Combine(backupDirectory, "unrelated.db");
-            await File.WriteAllTextAsync(unrelatedFilePath, "keep");
-
-            var services = new ServiceCollection();
-            services.AddLogging();
-            services.AddDbContext<ApplicationDbContext>(options => options.UseSqlite(connectionString).AddInterceptors(new SqliteUnicodeLowerInterceptor()));
-            await using var provider = services.BuildServiceProvider();
-            var hostEnvironment = new BackupTestHostEnvironment(testDirectory.FullName);
-            var backupStatus = new SqliteBackupStatus();
-            var archiveStore = new FileSystemBackupArchiveStore(
-                NullLogger<FileSystemBackupArchiveStore>.Instance);
-            var backupService = new SqliteDatabaseBackupService(
-                provider.GetRequiredService<IServiceScopeFactory>(),
-                archiveStore,
-                backupStatus,
-                Options.Create(new SqliteBackupOptions
-                {
-                    Directory = backupDirectory,
-                    ArchiveDirectory = archiveDirectory,
-                    RetentionDays = 7
-                }),
-                hostEnvironment,
-                NullLogger<SqliteDatabaseBackupService>.Instance);
-            var backupOptions = new SqliteBackupOptions
-            {
-                Directory = backupDirectory,
-                ArchiveDirectory = archiveDirectory,
-                IntervalHours = 24,
-                RetentionDays = 7
-            };
-
-            var backupPath = await backupService.CreateBackupAsync(DateTimeOffset.UtcNow);
-            var archivedPath = Path.Combine(archiveDirectory, Path.GetFileName(backupPath));
-            Assert.True(File.Exists(backupPath));
-            Assert.True(File.Exists(archivedPath));
-            Assert.False(File.Exists(expiredBackupPath));
-            Assert.False(File.Exists(expiredArchivePath));
-            Assert.True(File.Exists(unrelatedFilePath));
-
-            var healthCheck = new SqliteBackupHealthCheck(
-                Options.Create(backupOptions),
-                backupStatus,
-                hostEnvironment,
-                NullLogger<SqliteBackupHealthCheck>.Instance);
-            var healthCheckContext = new HealthCheckContext
-            {
-                Registration = new HealthCheckRegistration(
-                    "sqlite-backup",
-                    _ => healthCheck,
-                    HealthStatus.Unhealthy,
-                    ["ready"])
-            };
-            var healthyResult = await healthCheck.CheckHealthAsync(healthCheckContext);
-            Assert.Equal(HealthStatus.Healthy, healthyResult.Status);
-            Assert.DoesNotContain(
-                Directory.EnumerateFiles(backupDirectory),
-                path => Path.GetFileName(path).StartsWith(
-                    ".basemvc-backup-health-",
-                    StringComparison.Ordinal));
-
-            backupStatus.RecordFailure();
-            var failedAttemptResult = await healthCheck.CheckHealthAsync(healthCheckContext);
-            Assert.Equal(HealthStatus.Unhealthy, failedAttemptResult.Status);
-            backupStatus.RecordSuccess(DateTimeOffset.UtcNow);
-
-            File.SetLastWriteTimeUtc(backupPath, DateTime.UtcNow.AddHours(-49));
-            File.SetLastWriteTimeUtc(archivedPath, DateTime.UtcNow.AddHours(-49));
-            var staleResult = await healthCheck.CheckHealthAsync(healthCheckContext);
-            Assert.Equal(HealthStatus.Unhealthy, staleResult.Status);
-
-            var missingDirectoryCheck = new SqliteBackupHealthCheck(
-                Options.Create(new SqliteBackupOptions
-                {
-                    Directory = Path.Combine(testDirectory.FullName, "missing")
-                }),
-                backupStatus,
-                hostEnvironment,
-                NullLogger<SqliteBackupHealthCheck>.Instance);
-            var missingDirectoryResult = await missingDirectoryCheck.CheckHealthAsync(healthCheckContext);
-            Assert.Equal(HealthStatus.Unhealthy, missingDirectoryResult.Status);
-
-            await using var backupConnection = new SqliteConnection(
-                new SqliteConnectionStringBuilder
-                {
-                    DataSource = archivedPath,
-                    Pooling = false
-                }.ToString());
-            await backupConnection.OpenAsync();
-            await using var restoredConnection = new SqliteConnection(
-                new SqliteConnectionStringBuilder
-                {
-                    DataSource = restoredPath,
-                    Pooling = false
-                }.ToString());
-            await restoredConnection.OpenAsync();
-            backupConnection.BackupDatabase(restoredConnection);
-
-            await using var verifyRestore = restoredConnection.CreateCommand();
-            verifyRestore.CommandText = "SELECT Value FROM BackupProbe;";
-            Assert.Equal("restore-verified", await verifyRestore.ExecuteScalarAsync());
-
-            if (!OperatingSystem.IsWindows())
-            {
-                Assert.Equal(
-                    UnixFileMode.UserRead | UnixFileMode.UserWrite,
-                    File.GetUnixFileMode(backupPath));
-            }
-        }
-        finally
-        {
-            testDirectory.Delete(recursive: true);
-        }
     }
 
     private static async Task SignInAsync(HttpClient client, string email, string password)
@@ -2323,17 +2203,6 @@ public sealed partial class UserManagementEndpointTests
         string? TargetUserId,
         string? TargetRoleId);
 
-    private sealed class BackupTestHostEnvironment(string contentRootPath) : IHostEnvironment
-    {
-        public string ApplicationName { get; set; } = "BaseMVC.Tests";
-
-        public IFileProvider ContentRootFileProvider { get; set; } = new NullFileProvider();
-
-        public string ContentRootPath { get; set; } = contentRootPath;
-
-        public string EnvironmentName { get; set; } = Environments.Development;
-    }
-
     private sealed record UserDto(
         string Id,
         string Email,
@@ -2350,7 +2219,8 @@ public sealed partial class UserManagementEndpointTests
 
     private sealed class UserManagementWebApplicationFactory : WebApplicationFactory<Program>
     {
-        private readonly SqliteConnection _connection = new("Data Source=:memory:");
+        private readonly SqliteConnection _connection;
+        private readonly DirectoryInfo? _databaseDirectory;
         private readonly FakeEmailSender _emailSender = new();
         private readonly bool _enableHttpsRedirection;
 
@@ -2371,7 +2241,8 @@ public sealed partial class UserManagementEndpointTests
             bool enforceCookieSecurity = false,
             string[]? knownProxyAddresses = null,
             IPAddress? remoteIpAddress = null,
-            bool enableHttpsRedirection = false)
+            bool enableHttpsRedirection = false,
+            bool fileDatabase = false)
         {
             LoginPermitLimit = loginPermitLimit;
             ResetTokenLifespan = resetTokenLifespan;
@@ -2380,6 +2251,12 @@ public sealed partial class UserManagementEndpointTests
             KnownProxyAddresses = knownProxyAddresses ?? [];
             RemoteIpAddress = remoteIpAddress;
             _enableHttpsRedirection = enableHttpsRedirection;
+            _databaseDirectory = fileDatabase ? Directory.CreateTempSubdirectory("basemvc-web-test-") : null;
+            _connection = new SqliteConnection(new SqliteConnectionStringBuilder
+            {
+                DataSource = fileDatabase ? Path.Combine(_databaseDirectory!.FullName, "test.db") : ":memory:",
+                Pooling = false
+            }.ToString());
             _connection.Open();
             _connection.CreateFunction("lower", (string? value) => value?.ToLowerInvariant(), isDeterministic: true);
         }
@@ -2516,7 +2393,6 @@ public sealed partial class UserManagementEndpointTests
                     ["Email:SmtpPort"] = "587",
                     ["Email:FromAddress"] = "no-reply@basemvc.example.test",
                     ["Email:PublicBaseUrl"] = "https://basemvc.example.test",
-                    ["SqliteBackup:Enabled"] = "false",
                     ["SeedAdmin:Email"] = SuperAdminEmail,
                     ["SeedAdmin:Password"] = SuperAdminPassword,
                     ["RateLimits:Account:LoginPermitLimit"] = LoginPermitLimit.ToString(
@@ -2535,15 +2411,13 @@ public sealed partial class UserManagementEndpointTests
                 services.RemoveAll<IDbContextOptionsConfiguration<ApplicationDbContext>>();
                 services.RemoveAll<DbContextOptions<ApplicationDbContext>>();
                 services.RemoveAll<ApplicationDbContext>();
-                services.AddDbContext<ApplicationDbContext>(options => options.UseSqlite(_connection).AddInterceptors(new SqliteUnicodeLowerInterceptor()));
-                services.Configure<HealthCheckServiceOptions>(options =>
+                services.AddDbContext<ApplicationDbContext>(options =>
                 {
-                    foreach (var registration in options.Registrations
-                        .Where(registration => registration.Name == "sqlite-backup")
-                        .ToArray())
-                    {
-                        options.Registrations.Remove(registration);
-                    }
+                    if (_databaseDirectory is null)
+                        options.UseSqlite(_connection);
+                    else
+                        options.UseSqlite(_connection.ConnectionString);
+                    options.AddInterceptors(new SqliteUnicodeLowerInterceptor());
                 });
                 if (_enableHttpsRedirection)
                 {
@@ -2589,6 +2463,8 @@ public sealed partial class UserManagementEndpointTests
             if (disposing)
             {
                 _connection.Dispose();
+                if (_databaseDirectory is not null && Directory.Exists(_databaseDirectory.FullName))
+                    _databaseDirectory.Delete(recursive: true);
             }
         }
 

@@ -1,0 +1,12 @@
+@{
+    ViewData["Title"] = "Khôi phục cơ sở dữ liệu";
+}
+<section class="space-y-4">
+    <div class="alert alert-success" role="status">Khôi phục cơ sở dữ liệu thành công.</div>
+    @if (ViewData["AuditFailed"] is true)
+    {
+        <div class="alert alert-warning" role="alert">Dữ liệu đã được khôi phục nhưng không thể ghi nhật ký khôi phục. Vui lòng kiểm tra nhật ký ứng dụng.</div>
+    }
+    <p>Thông tin tài khoản và phân quyền đã trở về trạng thái trong file sao lưu.</p>
+    <a class="btn btn-primary" asp-controller="Home" asp-action="Index">Về trang chủ</a>
+</section>
