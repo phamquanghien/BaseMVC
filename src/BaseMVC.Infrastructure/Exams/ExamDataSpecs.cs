@@ -907,7 +907,7 @@ internal static class ExamDataSpecs
             new("PracticalScore", "PracticalScore", "Điểm thực hành", "8"),
             new("Result", "Result", "Kết quả", "Đạt"),
             new("Note", "Note", "Ghi chú", "")
-        ])
+        ], enableResultReview: true)
     ];
 
     public static IReadOnlyList<IExamDataSpec> Specs => All;
