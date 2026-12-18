@@ -54,4 +54,39 @@ public sealed partial class UserManagementEndpointTests
         Assert.Equal("Đợt 2", updatedRow.GetProperty("retentionBatch").GetString());
         Assert.Equal("LANGMOCK01", updatedRow.GetProperty("studentCode").GetString());
     }
+
+    [Fact]
+    public async Task Language_mock_online_schedule_upload_updates_existing_and_adds_new()
+    {
+        using var factory = new UserManagementWebApplicationFactory();
+        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+        await SignInAsync(client, factory.SuperAdminEmail, factory.SuperAdminPassword);
+        var token = await GetAntiforgeryTokenAsync(client);
+        await SeedStudentsAsync(factory, "LANGMOCKUP01", "LANGMOCKUP02");
+        var exam = await CreateExamWithFormatAsync(factory, client, token, ExamDataFormat.LanguageMockOnline);
+        var headers = new[]
+        {
+            "STT", "Mã sinh viên", "Họ đệm", "Tên", "Ngày thi thử", "Phòng thi thử",
+            "Thời gian đăng nhập Ms TEAMS", "Thời gian đăng nhập SEB", "Phần bảo lưu", "Đợt bảo lưu"
+        };
+        using var initial = await PostExamImportAsync(
+            client, token, exam.Id, "Candidates", "ReplaceAll",
+            BuildItWorkbook(headers,
+                ["1", "LANGMOCKUP01", "", "", "20/11/2026", "P.101", "08:00", "08:15", "Nghe", "Đợt 1"]));
+        initial.EnsureSuccessStatusCode();
+
+        using var upload = await PostExamImportAsync(
+            client, token, exam.Id, "Candidates", "UpsertSchedule",
+            BuildItWorkbook(headers,
+                ["1", "LANGMOCKUP01", "", "", "22/11/2026", "P.201", "09:00", "09:15", "Đọc", "Đợt 2"],
+                ["2", "LANGMOCKUP02", "", "", "23/11/2026", "P.301", "10:00", "10:15", "Nói", "Đợt 3"]));
+        upload.EnsureSuccessStatusCode();
+
+        using var page = await client.GetAsync($"/Admin/Exams/{exam.Id}/data?kind=Candidates&pageSize=10");
+        using var json = JsonDocument.Parse(await page.Content.ReadAsStringAsync());
+        var rows = json.RootElement.GetProperty("items").EnumerateArray().ToArray();
+        Assert.Equal(2, rows.Length);
+        Assert.Equal("P.201", rows.Single(row => row.GetProperty("studentCode").GetString() == "LANGMOCKUP01").GetProperty("mockExamRoom").GetString());
+        Assert.Equal("P.301", rows.Single(row => row.GetProperty("studentCode").GetString() == "LANGMOCKUP02").GetProperty("mockExamRoom").GetString());
+    }
 }
