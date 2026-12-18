@@ -122,7 +122,7 @@
   };
   const noFormatMessage = "Loại kỳ thi này chưa được gán định dạng dữ liệu. Vui lòng gán ở mục Loại kỳ thi để nhập và xem danh sách thi/kết quả thi.";
   // Định dạng được suy ra từ loại kỳ thi của kỳ thi; cập nhật mỗi lần tải summary.
-  const state = { format: undefined, status: undefined, candidates: false, results: false };
+  const state = { format: undefined, status: undefined, candidates: false, results: false, resultReview: false };
   const formatListeners = [];
 
   const loadSummary = async () => {
@@ -135,11 +135,13 @@
       if (statusSelect instanceof HTMLSelectElement) statusSelect.value = summary.status;
       const supportsResults = summary.counts.some((count) => count.kind === "Results");
       const changed = state.format !== summary.dataFormat || state.status !== summary.status ||
-        state.candidates !== summary.supportsCandidates || state.results !== supportsResults;
+        state.candidates !== summary.supportsCandidates || state.results !== supportsResults ||
+        state.resultReview !== summary.supportsResultReview;
       state.format = summary.dataFormat;
       state.status = summary.status;
       state.candidates = summary.supportsCandidates;
       state.results = supportsResults;
+      state.resultReview = summary.supportsResultReview;
       const info = formatInfo[state.format];
       formatName.textContent = info ? info.label : "Chưa gán định dạng";
       formatHint.textContent = info ? info.note : noFormatMessage;
@@ -287,7 +289,9 @@
       if (kind.value === "Candidates" && !state.candidates && state.results) kind.value = "Results";
       if (kind.value === "Results" && !state.results && state.candidates) kind.value = "Candidates";
       const isScheduleUpdate = kind.value === "Candidates" && state.status === "ScheduleArranged";
+      const isResultReview = kind.value === "Results" && state.status === "ResultsEntered" && state.resultReview;
       const upsertOption = mode.querySelector('option[value="UpsertSchedule"]');
+      const reviewOption = mode.querySelector('option[value="ReviewResults"]');
       const replaceOption = mode.querySelector('option[value="ReplaceAll"]');
       const addOption = mode.querySelector('option[value="AddOnly"]');
       if (upsertOption instanceof HTMLOptionElement) {
@@ -296,8 +300,16 @@
       }
       if (replaceOption instanceof HTMLOptionElement) replaceOption.disabled = isScheduleUpdate;
       if (addOption instanceof HTMLOptionElement) addOption.disabled = isScheduleUpdate;
+      if (reviewOption instanceof HTMLOptionElement) {
+        reviewOption.disabled = !isResultReview;
+        reviewOption.textContent = "Nhập kết quả phúc khảo";
+      }
+      if (replaceOption instanceof HTMLOptionElement) replaceOption.disabled = isScheduleUpdate || isResultReview;
+      if (addOption instanceof HTMLOptionElement) addOption.disabled = isScheduleUpdate || isResultReview;
+      if (upsertOption instanceof HTMLOptionElement) upsertOption.disabled = !isScheduleUpdate;
       if (isScheduleUpdate) mode.value = "UpsertSchedule";
-      else if (mode.value === "UpsertSchedule") mode.value = "ReplaceAll";
+      else if (isResultReview) mode.value = "ReviewResults";
+      else if (mode.value === "UpsertSchedule" || mode.value === "ReviewResults") mode.value = "ReplaceAll";
       const needsValidUntil = kind.value === "Results" && ["ItStandard", "ItStandardOnline", "LanguageStandard", "LanguageStandardOnline"].includes(state.format);
       if (validUntilField instanceof HTMLElement) validUntilField.classList.toggle("hidden", !needsValidUntil);
       hint.textContent = kind.value === "Candidates"
@@ -312,12 +324,16 @@
       if (isScheduleUpdate) {
         hint.textContent += " Các dòng trong file sẽ cập nhật lịch thi hiện có hoặc thêm thí sinh mới; dữ liệu không có trong file được giữ nguyên.";
       }
+      if (isResultReview) {
+        hint.textContent = "Kết quả phúc khảo chỉ cập nhật các thí sinh đã có kết quả thi. Nếu một dòng không hợp lệ, toàn bộ file sẽ bị hủy và các kết quả khác không thay đổi.";
+      }
       template.href = `${config.templateUrl}?kind=${encodeURIComponent(kind.value)}`;
       template.classList.toggle("hidden", !state.format);
       const candidatesAllowed = state.status !== undefined && [
         "NotStarted", "RegistrationOpen", "RegistrationCompleted", "AwaitingSchedule", "ScheduleArranged"
       ].includes(state.status);
-      const resultsAllowed = state.status !== undefined && !["ResultsEntered", "Completed"].includes(state.status);
+      const resultsAllowed = state.status !== undefined &&
+        (state.status !== "ResultsEntered" ? !["Completed"].includes(state.status) : state.resultReview);
       submit.disabled = isImporting || !state.format ||
         (kind.value === "Candidates" ? !state.candidates || !candidatesAllowed : !state.results || !resultsAllowed);
     };

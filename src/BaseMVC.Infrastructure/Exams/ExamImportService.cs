@@ -70,8 +70,19 @@ public sealed class ExamImportService(ApplicationDbContext dbContext, IAuditLogW
         }
         if (mode == ExamImportMode.UpsertSchedule && kind != ExamImportKind.Candidates)
             return ExamImportOutcome.BadRequest("Chế độ cập nhật lịch thi chỉ áp dụng cho danh sách thi.");
-        if (kind == ExamImportKind.Results && exam.Status > ExamStatus.Taken)
+        if (mode == ExamImportMode.ReviewResults)
+        {
+            if (kind != ExamImportKind.Results)
+                return ExamImportOutcome.BadRequest("Chế độ phúc khảo chỉ áp dụng cho kết quả thi.");
+            if (exam.Status != ExamStatus.ResultsEntered)
+                return ExamImportOutcome.Conflict("Chỉ được nhập kết quả phúc khảo khi kỳ thi ở trạng thái \"Đã nhập kết quả\".");
+            if (!spec.SupportsResultReview)
+                return ExamImportOutcome.Conflict("Kỳ thi này chưa hỗ trợ nhập kết quả phúc khảo.");
+        }
+        else if (kind == ExamImportKind.Results && exam.Status > ExamStatus.Taken)
+        {
             return ExamImportOutcome.Conflict("Chỉ được nhập kết quả thi khi kỳ thi ở trạng thái \"Chưa bắt đầu\", \"Mở đăng ký\", \"Đã hoàn thành đăng ký\", \"Chờ xếp lịch thi\", \"Đã xếp lịch thi\" hoặc \"Đã thi (Chờ kết quả)\".");
+        }
 
         IXLWorksheet worksheet;
         XLWorkbook workbook;
@@ -119,7 +130,11 @@ public sealed class ExamImportService(ApplicationDbContext dbContext, IAuditLogW
         foreach (var spec in ExamDataSpecs.Specs.Where(spec => spec.Format == exam.Format))
             counts.Add(new ExamDataCount(spec.Format.ToString(), spec.Kind.ToString(), await spec.CountAsync(dbContext, examId, cancellationToken)));
         var supportsCandidates = exam.Format is { } format && ExamDataSpecs.Find(format, ExamImportKind.Candidates) is not null;
-        return new ExamSummaryDto(exam.Id, exam.Name, exam.ExamTypeId, exam.TypeName, exam.Status.ToString(), exam.Format?.ToString(), supportsCandidates, counts);
+        var supportsResultReview = exam.Format is { } resultFormat &&
+            ExamDataSpecs.Find(resultFormat, ExamImportKind.Results)?.SupportsResultReview == true;
+        return new ExamSummaryDto(
+            exam.Id, exam.Name, exam.ExamTypeId, exam.TypeName, exam.Status.ToString(),
+            exam.Format?.ToString(), supportsCandidates, supportsResultReview, counts);
     }
 
     public async Task<ExamDataOutcome<ExamDataPage>> SearchDataAsync(

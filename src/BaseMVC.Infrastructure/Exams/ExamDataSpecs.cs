@@ -34,6 +34,8 @@ internal interface IExamDataSpec
 
     bool SupportsScheduleUpload { get; }
 
+    bool SupportsResultReview { get; }
+
     IReadOnlyList<Col> Cols { get; }
 
     Task<ExamImportOutcome> ImportAsync(
@@ -65,6 +67,7 @@ internal sealed class ExamDataSpec<T>(
     IReadOnlyList<Col> cols,
     bool enableScheduleEditing = false,
     bool enableScheduleUpload = false,
+    bool enableResultReview = false,
     IReadOnlyCollection<string>? scheduleEditProperties = null) : IExamDataSpec
     where T : ExamRecord, new()
 {
@@ -81,6 +84,8 @@ internal sealed class ExamDataSpec<T>(
 
     public bool SupportsScheduleUpload => enableScheduleEditing && enableScheduleUpload;
 
+    public bool SupportsResultReview => kind == ExamImportKind.Results && enableResultReview;
+
     public IReadOnlyList<Col> Cols => cols;
 
     private IReadOnlyList<Col> EditableScheduleCols => !enableScheduleEditing || kind != ExamImportKind.Candidates
@@ -88,6 +93,13 @@ internal sealed class ExamDataSpec<T>(
         : cols.Where(col => col.Property is not null &&
             (scheduleEditProperties is null || scheduleEditProperties.Contains(col.Property, StringComparer.Ordinal)))
             .ToArray();
+
+    private IReadOnlyList<Col> ReviewUpdateCols => cols
+        .Where(col => col.Property is not null &&
+            col.Type != ColType.StudentCode &&
+            col.Property is not ("IdentityNumber" or "CandidateNumber" or "LastName" or "FirstName" or
+                "DateOfBirth" or "Gender" or "Ethnicity" or "BirthProvince"))
+        .ToArray();
 
     public Task<int> CountAsync(ApplicationDbContext db, int examId, CancellationToken cancellationToken) =>
         db.Set<T>().CountAsync(item => item.ExamId == examId, cancellationToken);
@@ -324,7 +336,7 @@ internal sealed class ExamDataSpec<T>(
             }
         }
 
-        var existingRows = mode == ExamImportMode.UpsertSchedule
+        var existingRows = mode is ExamImportMode.UpsertSchedule or ExamImportMode.ReviewResults
             ? await set.Where(item => item.ExamId == exam.Id).ToListAsync(cancellationToken)
             : [];
         var existingByStudent = existingRows
@@ -339,6 +351,8 @@ internal sealed class ExamDataSpec<T>(
 
         var errors = new List<ExamImportRowError>();
         var entities = new List<T>();
+        var entityRows = new Dictionary<T, int>();
+        var entityIdentifiers = new Dictionary<T, string>(comparer: null);
         var updatedCount = 0;
         var totalRows = 0;
 
@@ -443,10 +457,70 @@ internal sealed class ExamDataSpec<T>(
             }
 
             entities.Add(entity);
+            entityRows[entity] = rowNumber;
+            entityIdentifiers[entity] = IsStudentBased
+                ? studentCode
+                : $"{Prop("IdentityNumber").GetValue(entity)} / {Prop("CandidateNumber").GetValue(entity)}";
         }
 
         if (totalRows == 0)
             return ExamImportOutcome.BadRequest("File không có dòng dữ liệu nào (dòng đầu tiên là tiêu đề).");
+
+        if (mode == ExamImportMode.ReviewResults)
+        {
+            var updates = new List<(T Existing, T Imported)>();
+            foreach (var entity in entities)
+            {
+                T? existing = null;
+                if (IsStudentBased)
+                {
+                    existingByStudent.TryGetValue(
+                        ((StudentExamRecord)(object)entity).StudentId, out existing);
+                }
+                else
+                {
+                    var identity = (string)Prop("IdentityNumber").GetValue(entity)!;
+                    var candidate = (string)Prop("CandidateNumber").GetValue(entity)!;
+                    if (existingByIdentity.TryGetValue(identity, out var identityMatch) &&
+                        existingByCandidate.TryGetValue(candidate, out var candidateMatch) &&
+                        ReferenceEquals(identityMatch, candidateMatch))
+                    {
+                        existing = identityMatch;
+                    }
+                }
+
+                if (existing is null)
+                {
+                    errors.Add(new ExamImportRowError(
+                        entityRows[entity],
+                        $"Thí sinh \"{entityIdentifiers[entity]}\" chưa có kết quả thi trong kỳ thi."));
+                }
+                else
+                {
+                    updates.Add((existing, entity));
+                }
+            }
+
+            if (errors.Count > 0)
+            {
+                var error = string.Join(
+                    " ",
+                    errors.Select(item => $"Dòng {item.Row}: {item.Message}"));
+                return ExamImportOutcome.BadRequest($"Đã hủy toàn bộ nhập phúc khảo. {error}");
+            }
+
+            foreach (var (existing, imported) in updates)
+            {
+                foreach (var col in ReviewUpdateCols)
+                    Set(existing, col.Property!, Prop(col.Property!).GetValue(imported));
+                if (PropExists("ValidUntil"))
+                    Prop("ValidUntil").SetValue(existing, validUntil);
+                existing.LastModifiedBy = actorUserId;
+                existing.LastModifiedAtUtc = DateTimeOffset.UtcNow;
+            }
+            updatedCount = updates.Count;
+            entities.Clear();
+        }
 
         // With no valid row there is nothing to save, so existing data is never wiped by a bad file.
         if (entities.Count == 0 && updatedCount == 0)
@@ -458,7 +532,8 @@ internal sealed class ExamDataSpec<T>(
             if (mode == ExamImportMode.ReplaceAll)
                 await set.Where(item => item.ExamId == exam.Id).ExecuteDeleteAsync(cancellationToken);
 
-            set.AddRange(entities);
+            if (entities.Count > 0)
+                set.AddRange(entities);
             exam.Status = kind == ExamImportKind.Candidates ? ExamStatus.ScheduleArranged : ExamStatus.ResultsEntered;
             exam.LastModifiedBy = actorUserId;
             exam.LastModifiedAtUtc = DateTimeOffset.UtcNow;
@@ -537,6 +612,8 @@ internal sealed class ExamDataSpec<T>(
     private static string Key(string property) => char.ToLowerInvariant(property[0]) + property[1..];
 
     private static PropertyInfo Prop(string name) => typeof(T).GetProperty(name)!;
+
+    private static bool PropExists(string name) => typeof(T).GetProperty(name) is not null;
 
     private static void Set(T entity, string property, object? value) => Prop(property).SetValue(entity, value);
 

@@ -15,7 +15,10 @@ public enum ExamImportMode
     AddOnly,
 
     /// <summary>Cập nhật lịch thi của thí sinh đã có và thêm thí sinh mới, không xóa các dòng ngoài file.</summary>
-    UpsertSchedule
+    UpsertSchedule,
+
+    /// <summary>Cập nhật kết quả cho các thí sinh đã có trong kỳ thi; toàn bộ file phải hợp lệ.</summary>
+    ReviewResults
 }
 
 public sealed record ExamImportRowError(int Row, string Message);
@@ -49,6 +52,7 @@ public sealed record ExamSummaryDto(
     string Status,
     string? DataFormat,
     bool SupportsCandidates,
+    bool SupportsResultReview,
     IReadOnlyList<ExamDataCount> Counts);
 
 public sealed record ExamDataColumn(string Key, string Label);
