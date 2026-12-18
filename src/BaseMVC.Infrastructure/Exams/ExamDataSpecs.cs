@@ -854,7 +854,7 @@ internal static class ExamDataSpecs
         new ExamDataSpec<LanguageStandardResult>(ExamDataFormat.LanguageStandard, ExamImportKind.Results,
             [.. StudentPrefix, .. LanguageScores], enableResultReview: true),
         new ExamDataSpec<LanguageStandardResult>(ExamDataFormat.LanguageStandardOnline, ExamImportKind.Results,
-            [.. StudentPrefix, .. LanguageScores]),
+            [.. StudentPrefix, .. LanguageScores], enableResultReview: true),
         new ExamDataSpec<LanguagePlacementCandidate>(ExamDataFormat.LanguagePlacement, ExamImportKind.Candidates,
         [
             .. StudentPrefix,
