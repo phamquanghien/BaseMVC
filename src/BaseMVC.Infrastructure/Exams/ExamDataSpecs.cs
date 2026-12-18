@@ -816,7 +816,7 @@ internal static class ExamDataSpecs
             new("FinalScore", "FinalScore", "Điểm xếp loại", "75", ColType.Score100),
             new("Classification", "Classification", "Xếp loại", "Đạt"),
             new("Note", "Note", "Ghi chú", "")
-        ]),
+        ], enableResultReview: true),
         new ExamDataSpec<ItExamResult>(ExamDataFormat.ItStandardOnline, ExamImportKind.Results,
         [
             .. StudentPrefix,

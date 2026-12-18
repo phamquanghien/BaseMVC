@@ -1,0 +1,60 @@
+using System.Net;
+using System.Text.Json;
+using BaseMVC.Domain.Exams;
+using Microsoft.AspNetCore.Mvc.Testing;
+
+namespace BaseMVC.Infrastructure.Tests.WebUI;
+
+public sealed partial class UserManagementEndpointTests
+{
+    [Fact]
+    public async Task It_standard_result_review_updates_existing_results_atomically()
+    {
+        using var factory = new UserManagementWebApplicationFactory();
+        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+        await SignInAsync(client, factory.SuperAdminEmail, factory.SuperAdminPassword);
+        var token = await GetAntiforgeryTokenAsync(client);
+        await SeedStudentsAsync(factory, "REVIT01", "REVIT02", "REVIT03");
+        var exam = await CreateExamWithFormatAsync(factory, client, token, ExamDataFormat.ItStandard);
+
+        using var initial = await PostExamImportAsync(
+            client, token, exam.Id, "Results", "ReplaceAll",
+            BuildItWorkbook(ResultHeaders,
+                ["1", "REVIT01", "", "", "7", "8", "75", "Đạt", "Cũ 1"],
+                ["2", "REVIT02", "", "", "6", "7", "65", "Đạt", "Cũ 2"]));
+        initial.EnsureSuccessStatusCode();
+
+        using var review = await PostExamImportAsync(
+            client, token, exam.Id, "Results", "ReviewResults",
+            BuildItWorkbook(ResultHeaders,
+                ["1", "REVIT01", "", "", "8", "9", "85", "Đạt", "Đã phúc khảo"]));
+        review.EnsureSuccessStatusCode();
+        var reviewed = await GetAdminResultRowsAsync(client, exam.Id);
+        var first = reviewed.Single(row => row.GetProperty("studentCode").GetString() == "REVIT01");
+        Assert.Equal("85", first.GetProperty("finalScore").GetString());
+        Assert.Equal("Đã phúc khảo", first.GetProperty("note").GetString());
+        Assert.Equal("65", reviewed.Single(row => row.GetProperty("studentCode").GetString() == "REVIT02")
+            .GetProperty("finalScore").GetString());
+
+        using var invalid = await PostExamImportAsync(
+            client, token, exam.Id, "Results", "ReviewResults",
+            BuildItWorkbook(ResultHeaders,
+                ["1", "REVIT01", "", "", "9", "9", "95", "Xuất sắc", "Không được lưu"],
+                ["2", "REVIT03", "", "", "7", "8", "75", "Đạt", "Chưa có kết quả"]));
+        Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+
+        var afterInvalid = await GetAdminResultRowsAsync(client, exam.Id);
+        var unchanged = afterInvalid.Single(row => row.GetProperty("studentCode").GetString() == "REVIT01");
+        Assert.Equal("85", unchanged.GetProperty("finalScore").GetString());
+        Assert.Equal("Đã phúc khảo", unchanged.GetProperty("note").GetString());
+    }
+
+    private static async Task<JsonElement[]> GetAdminResultRowsAsync(HttpClient client, int examId)
+    {
+        using var response = await client.GetAsync($"/Admin/Exams/{examId}/data?kind=Results&pageSize=50");
+        response.EnsureSuccessStatusCode();
+        using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        return json.RootElement.GetProperty("items").EnumerateArray()
+            .Select(row => row.Clone()).ToArray();
+    }
+}
