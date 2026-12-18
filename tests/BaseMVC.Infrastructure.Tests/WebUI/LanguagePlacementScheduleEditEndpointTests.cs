@@ -53,4 +53,41 @@ public sealed partial class UserManagementEndpointTests
         Assert.Equal("Ca 3", updatedRow.GetProperty("sessionSpeaking").GetString());
         Assert.Equal("PLACEDIT01", updatedRow.GetProperty("studentCode").GetString());
     }
+
+    [Fact]
+    public async Task Language_placement_schedule_upload_updates_existing_and_adds_new()
+    {
+        using var factory = new UserManagementWebApplicationFactory();
+        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+        await SignInAsync(client, factory.SuperAdminEmail, factory.SuperAdminPassword);
+        var token = await GetAntiforgeryTokenAsync(client);
+        await SeedStudentsAsync(factory, "PLACUP01", "PLACUP02");
+        var exam = await CreateExamWithFormatAsync(factory, client, token, ExamDataFormat.LanguagePlacement);
+        var headers = new[]
+        {
+            "STT", "StudentCode", "LastName", "FirstName", "Note", "ExamDate", "Session", "ExamRoom",
+            "ExamDateSpeaking", "SessionSpeaking", "ExamRoomSpeaking"
+        };
+        using var initial = await PostExamImportAsync(
+            client, token, exam.Id, "Candidates", "ReplaceAll",
+            BuildItWorkbook(headers,
+                ["1", "PLACUP01", "", "", "", "20/11/2026", "Ca 1", "P.101", "21/11/2026", "Ca 1", "P.102"]));
+        initial.EnsureSuccessStatusCode();
+
+        using var upload = await PostExamImportAsync(
+            client, token, exam.Id, "Candidates", "UpsertSchedule",
+            BuildItWorkbook(headers,
+                ["1", "PLACUP01", "", "", "Đổi lịch", "22/11/2026", "Ca 2", "P.201", "23/11/2026", "Ca 2", "P.202"],
+                ["2", "PLACUP02", "", "", "Mới", "24/11/2026", "Ca 3", "P.301", "25/11/2026", "Ca 3", "P.302"]));
+        upload.EnsureSuccessStatusCode();
+        var result = await upload.Content.ReadFromJsonAsync<ExamImportResultDto>();
+        Assert.Equal(2, result!.ImportedCount);
+
+        using var page = await client.GetAsync($"/Admin/Exams/{exam.Id}/data?kind=Candidates&pageSize=10");
+        using var json = JsonDocument.Parse(await page.Content.ReadAsStringAsync());
+        var rows = json.RootElement.GetProperty("items").EnumerateArray().ToArray();
+        Assert.Equal(2, rows.Length);
+        Assert.Equal("P.202", rows.Single(row => row.GetProperty("studentCode").GetString() == "PLACUP01").GetProperty("examRoomSpeaking").GetString());
+        Assert.Equal("P.301", rows.Single(row => row.GetProperty("studentCode").GetString() == "PLACUP02").GetProperty("examRoom").GetString());
+    }
 }
