@@ -65,4 +65,44 @@ public sealed partial class UserManagementEndpointTests
         Assert.Equal("10:00", updatedRow.GetProperty("teamsLoginStartTimeSpeaking").GetString());
         Assert.Equal("LANGSTDON1", updatedRow.GetProperty("studentCode").GetString());
     }
+
+    [Fact]
+    public async Task Language_standard_online_schedule_upload_updates_existing_and_adds_new()
+    {
+        using var factory = new UserManagementWebApplicationFactory();
+        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+        await SignInAsync(client, factory.SuperAdminEmail, factory.SuperAdminPassword);
+        var token = await GetAntiforgeryTokenAsync(client);
+        await SeedStudentsAsync(factory, "LANGSTDUP01", "LANGSTDUP02");
+        var exam = await CreateExamWithFormatAsync(factory, client, token, ExamDataFormat.LanguageStandardOnline);
+        var headers = new[]
+        {
+            "Số thứ tự", "Mã sinh viên", "Họ đệm", "Tên", "Phần bảo lưu", "Đợt bảo lưu", "Ghi chú",
+            "Ngày thi Nghe Đọc Viết", "Phòng thi Nghe Đọc Viết trên Microsoft TEAMS",
+            "Thời gian đăng nhập Microsoft TEAMS", "Thời gian bắt đầu làm bài trên HUMG e-Exams",
+            "Ngày thi Nói", "Phòng thi Nói Microsoft TEAMS", "Thời gian đăng nhập Microsoft TEAMS"
+        };
+        using var initial = await PostExamImportAsync(
+            client, token, exam.Id, "Candidates", "ReplaceAll",
+            BuildItWorkbook(headers,
+                ["1", "LANGSTDUP01", "", "", "Nghe", "Đợt 1", "", "Ca 1, ngày 08/06/2026", "Teams-LRW-01",
+                    "08:00", "08:30", "Ca 1, ngày 09/06/2026", "Teams-Speaking-01", "09:00"]));
+        initial.EnsureSuccessStatusCode();
+
+        using var upload = await PostExamImportAsync(
+            client, token, exam.Id, "Candidates", "UpsertSchedule",
+            BuildItWorkbook(headers,
+                ["1", "LANGSTDUP01", "", "", "Đọc", "Đợt 2", "Đổi lịch", "Ca 2, ngày 10/06/2026", "Teams-LRW-Updated",
+                    "09:00", "09:30", "Ca 2, ngày 11/06/2026", "Teams-Speaking-Updated", "10:00"],
+                ["2", "LANGSTDUP02", "", "", "Nói", "Đợt 3", "Mới", "Ca 3, ngày 12/06/2026", "Teams-LRW-New",
+                    "10:00", "10:30", "Ca 3, ngày 13/06/2026", "Teams-Speaking-New", "11:00"]));
+        upload.EnsureSuccessStatusCode();
+
+        using var page = await client.GetAsync($"/Admin/Exams/{exam.Id}/data?kind=Candidates&pageSize=10");
+        using var json = JsonDocument.Parse(await page.Content.ReadAsStringAsync());
+        var rows = json.RootElement.GetProperty("items").EnumerateArray().ToArray();
+        Assert.Equal(2, rows.Length);
+        Assert.Equal("Teams-Speaking-Updated", rows.Single(row => row.GetProperty("studentCode").GetString() == "LANGSTDUP01").GetProperty("examRoomSpeaking").GetString());
+        Assert.Equal("Teams-Speaking-New", rows.Single(row => row.GetProperty("studentCode").GetString() == "LANGSTDUP02").GetProperty("examRoomSpeaking").GetString());
+    }
 }
