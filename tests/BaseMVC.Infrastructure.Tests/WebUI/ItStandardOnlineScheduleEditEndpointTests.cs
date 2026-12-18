@@ -60,4 +60,40 @@ public sealed partial class UserManagementEndpointTests
         Assert.Equal("Đợt 2", updatedRow.GetProperty("note").GetString());
         Assert.Equal("ITSTDON01", updatedRow.GetProperty("studentCode").GetString());
     }
+
+    [Fact]
+    public async Task It_standard_online_schedule_upload_updates_existing_and_adds_new()
+    {
+        using var factory = new UserManagementWebApplicationFactory();
+        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+        await SignInAsync(client, factory.SuperAdminEmail, factory.SuperAdminPassword);
+        var token = await GetAntiforgeryTokenAsync(client);
+        await SeedStudentsAsync(factory, "ITSTDUP01", "ITSTDUP02");
+        var exam = await CreateExamWithFormatAsync(factory, client, token, ExamDataFormat.ItStandardOnline);
+        var headers = new[]
+        {
+            "Số thứ tự", "Mã sinh viên", "Họ đệm", "Tên", "Ca thi",
+            "Thời gian bắt đầu đăng nhập Microsoft Teams", "Thời gian bắt đầu đăng nhập HUMG e-Exams",
+            "Tên phòng thi trên Microsoft Teams", "Ghi chú/Đợt BL", "Phần bảo lưu"
+        };
+        using var initial = await PostExamImportAsync(
+            client, token, exam.Id, "Candidates", "ReplaceAll",
+            BuildItWorkbook(headers,
+                ["1", "ITSTDUP01", "", "", "Ca 1", "08:00", "08:15", "HUMG-IT-01", "Đợt 1", "Thực hành"]));
+        initial.EnsureSuccessStatusCode();
+
+        using var upload = await PostExamImportAsync(
+            client, token, exam.Id, "Candidates", "UpsertSchedule",
+            BuildItWorkbook(headers,
+                ["1", "ITSTDUP01", "", "", "Ca 2", "09:00", "09:15", "HUMG-IT-Updated", "Đợt 2", "Lý thuyết"],
+                ["2", "ITSTDUP02", "", "", "Ca 3", "10:00", "10:15", "HUMG-IT-New", "Đợt 3", "Thực hành"]));
+        upload.EnsureSuccessStatusCode();
+
+        using var page = await client.GetAsync($"/Admin/Exams/{exam.Id}/data?kind=Candidates&pageSize=10");
+        using var json = JsonDocument.Parse(await page.Content.ReadAsStringAsync());
+        var rows = json.RootElement.GetProperty("items").EnumerateArray().ToArray();
+        Assert.Equal(2, rows.Length);
+        Assert.Equal("HUMG-IT-Updated", rows.Single(row => row.GetProperty("studentCode").GetString() == "ITSTDUP01").GetProperty("microsoftTeamsRoomName").GetString());
+        Assert.Equal("HUMG-IT-New", rows.Single(row => row.GetProperty("studentCode").GetString() == "ITSTDUP02").GetProperty("microsoftTeamsRoomName").GetString());
+    }
 }
