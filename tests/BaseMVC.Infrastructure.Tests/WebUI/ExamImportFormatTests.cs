@@ -15,8 +15,8 @@ public sealed partial class UserManagementEndpointTests
     public static TheoryData<string, string, int> ExamDataFormatColumns => new()
     {
         { "ItStandard", "Candidates", 10 },
-        { "ItStandard", "Results", 8 },
-        { "ItStandardOnline", "Results", 8 },
+        { "ItStandard", "Results", 9 },
+        { "ItStandardOnline", "Results", 9 },
         { "LanguageStandard", "Candidates", 13 },
         { "LanguageStandard", "Results", 11 },
         { "LanguagePlacement", "Candidates", 11 },

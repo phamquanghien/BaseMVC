@@ -53,10 +53,10 @@ public sealed partial class UserManagementEndpointTests
 
         var resultHeaders = new[]
         {
-            "STT", "StudentCode", "LastName", "FirstName", "MultipleChoiceScore", "PracticalScore", "FinalScore", "Classification"
+            "STT", "StudentCode", "LastName", "FirstName", "MultipleChoiceScore", "PracticalScore", "FinalScore", "Classification", "Note"
         };
         var resultWorkbook = BuildItWorkbook(resultHeaders,
-            ["1", "SV-ONLINE-01", "", "", "7.5", "8", "75", "Đạt"]);
+            ["1", "SV-ONLINE-01", "", "", "7.5", "8", "75", "Đạt", "Hoàn thành"]);
         using var resultImport = await PostExamImportAsync(client, token, exam.Id, "Results", "ReplaceAll", resultWorkbook);
         resultImport.EnsureSuccessStatusCode();
 
@@ -72,6 +72,7 @@ public sealed partial class UserManagementEndpointTests
         var result = Assert.Single(resultData!.Items);
         Assert.Equal("7.5", result.Values["multipleChoiceScore"]);
         Assert.Equal("Đạt", result.Values["classification"]);
+        Assert.Equal("Hoàn thành", result.Values["note"]);
         Assert.NotNull(result.Values["validUntil"]);
     }
 }

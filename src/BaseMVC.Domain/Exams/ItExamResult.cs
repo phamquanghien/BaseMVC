@@ -4,6 +4,7 @@ namespace BaseMVC.Domain.Exams;
 public sealed class ItExamResult : StudentExamRecord
 {
     public const int ScoreMaxLength = 50;
+    public const int NoteMaxLength = 1000;
 
     public string? MultipleChoiceScore { get; set; }
 
@@ -14,4 +15,6 @@ public sealed class ItExamResult : StudentExamRecord
     public string? Classification { get; set; }
 
     public DateOnly? ValidUntil { get; set; }
+
+    public string? Note { get; set; }
 }

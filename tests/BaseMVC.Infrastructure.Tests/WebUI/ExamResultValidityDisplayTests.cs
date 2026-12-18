@@ -59,10 +59,10 @@ public sealed partial class UserManagementEndpointTests
             ? ResultHeaders
             : new[] { "STT", "StudentCode", "LastName", "FirstName", "Listening", "Reading", "Writing", "Speaking", "FinalScore", "Result", "Note" };
         var passingRow = isIt
-            ? new[] { "1", passingStudent, "", "", "7", "8", "75", passingResult }
+            ? new[] { "1", passingStudent, "", "", "7", "8", "75", passingResult, "" }
             : new[] { "1", passingStudent, "", "", "7", "7", "7", "7", "7", passingResult, "" };
         var failingRow = isIt
-            ? new[] { "2", failingStudent, "", "", "5", "5", "50", failingResult }
+            ? new[] { "2", failingStudent, "", "", "5", "5", "50", failingResult, "" }
             : new[] { "2", failingStudent, "", "", "5", "5", "5", "5", "5", failingResult, "" };
 
         using var imported = await PostExamImportAsync(
