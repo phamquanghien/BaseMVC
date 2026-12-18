@@ -49,6 +49,36 @@ public sealed partial class UserManagementEndpointTests
         Assert.Equal("Đã phúc khảo", unchanged.GetProperty("note").GetString());
     }
 
+    [Fact]
+    public async Task It_standard_online_result_review_updates_existing_result()
+    {
+        using var factory = new UserManagementWebApplicationFactory();
+        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+        await SignInAsync(client, factory.SuperAdminEmail, factory.SuperAdminPassword);
+        var token = await GetAntiforgeryTokenAsync(client);
+        await SeedStudentsAsync(factory, "REVITO01", "REVITO02");
+        var exam = await CreateExamWithFormatAsync(factory, client, token, ExamDataFormat.ItStandardOnline);
+
+        using var initial = await PostExamImportAsync(
+            client, token, exam.Id, "Results", "ReplaceAll",
+            BuildItWorkbook(ResultHeaders,
+                ["1", "REVITO01", "", "", "7", "8", "75", "Đạt", "Cũ"],
+                ["2", "REVITO02", "", "", "6", "7", "65", "Đạt", "Giữ"]));
+        initial.EnsureSuccessStatusCode();
+
+        using var review = await PostExamImportAsync(
+            client, token, exam.Id, "Results", "ReviewResults",
+            BuildItWorkbook(ResultHeaders,
+                ["1", "REVITO01", "", "", "9", "9", "90", "Đạt", "Phúc khảo online"]));
+        review.EnsureSuccessStatusCode();
+
+        var rows = await GetAdminResultRowsAsync(client, exam.Id);
+        Assert.Equal("90", rows.Single(row => row.GetProperty("studentCode").GetString() == "REVITO01")
+            .GetProperty("finalScore").GetString());
+        Assert.Equal("65", rows.Single(row => row.GetProperty("studentCode").GetString() == "REVITO02")
+            .GetProperty("finalScore").GetString());
+    }
+
     private static async Task<JsonElement[]> GetAdminResultRowsAsync(HttpClient client, int examId)
     {
         using var response = await client.GetAsync($"/Admin/Exams/{examId}/data?kind=Results&pageSize=50");
