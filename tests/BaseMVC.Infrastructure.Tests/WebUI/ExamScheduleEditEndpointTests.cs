@@ -64,4 +64,76 @@ public sealed partial class UserManagementEndpointTests
         Assert.Equal("P.205", updatedRow.GetProperty("examRoom").GetString());
         Assert.Equal("SVEDIT01", updatedRow.GetProperty("studentCode").GetString());
     }
+
+    [Fact]
+    public async Task It_standard_schedule_upload_updates_existing_students_adds_new_and_locks_after_results()
+    {
+        using var factory = new UserManagementWebApplicationFactory();
+        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+        await SignInAsync(client, factory.SuperAdminEmail, factory.SuperAdminPassword);
+        var token = await GetAntiforgeryTokenAsync(client);
+        await SeedStudentsAsync(factory, "ITOLD01", "ITOLD02", "ITOLD03", "ITOLD04", "ITKEEP05", "ITNEW06");
+        var exam = await CreateItExamAsync(factory, client, token);
+        var headers = new[]
+        {
+            "STT", "StudentCode", "LastName", "FirstName", "ExamDate", "Session", "ExamDuration",
+            "ExamRoom", "RetentionNote", "RetainedSection"
+        };
+        var initialRows = new[]
+        {
+            new[] { "1", "ITOLD01", "", "", "20/11/2026", "Ca 1", "09:00-11:00", "P.101", "", "" },
+            new[] { "2", "ITOLD02", "", "", "20/11/2026", "Ca 1", "09:00-11:00", "P.102", "", "" },
+            new[] { "3", "ITOLD03", "", "", "20/11/2026", "Ca 1", "09:00-11:00", "P.103", "", "" },
+            new[] { "4", "ITOLD04", "", "", "20/11/2026", "Ca 1", "09:00-11:00", "P.104", "", "" },
+            new[] { "5", "ITKEEP05", "", "", "20/11/2026", "Ca 1", "09:00-11:00", "P.105", "", "" }
+        };
+        using var initial = await PostExamImportAsync(
+            client, token, exam.Id, "Candidates", "ReplaceAll", BuildItWorkbook(headers, initialRows));
+        initial.EnsureSuccessStatusCode();
+
+        var changedRows = new[]
+        {
+            new[] { "1", "ITOLD01", "", "", "21/11/2026", "Ca 2", "13:00-15:00", "P.201", "Đổi lịch", "" },
+            new[] { "2", "ITOLD02", "", "", "21/11/2026", "Ca 2", "13:00-15:00", "P.202", "Đổi lịch", "" },
+            new[] { "3", "ITOLD03", "", "", "21/11/2026", "Ca 2", "13:00-15:00", "P.203", "Đổi lịch", "" },
+            new[] { "4", "ITOLD04", "", "", "21/11/2026", "Ca 2", "13:00-15:00", "P.204", "Đổi lịch", "" },
+            new[] { "5", "ITNEW06", "", "", "22/11/2026", "Ca 3", "15:00-17:00", "P.301", "Mới", "" }
+        };
+        using var scheduleUpload = await PostExamImportAsync(
+            client, token, exam.Id, "Candidates", "UpsertSchedule", BuildItWorkbook(headers, changedRows));
+        scheduleUpload.EnsureSuccessStatusCode();
+        var uploadResult = await scheduleUpload.Content.ReadFromJsonAsync<ExamImportResultDto>();
+        Assert.Equal(5, uploadResult!.ImportedCount);
+
+        using var data = await client.GetAsync($"/Admin/Exams/{exam.Id}/data?kind=Candidates&pageSize=10");
+        using var dataJson = JsonDocument.Parse(await data.Content.ReadAsStringAsync());
+        Assert.Equal(6, dataJson.RootElement.GetProperty("totalCount").GetInt32());
+        var rows = dataJson.RootElement.GetProperty("items").EnumerateArray().ToArray();
+        Assert.Equal("P.201", rows.Single(row => row.GetProperty("studentCode").GetString() == "ITOLD01").GetProperty("examRoom").GetString());
+        Assert.Equal("P.105", rows.Single(row => row.GetProperty("studentCode").GetString() == "ITKEEP05").GetProperty("examRoom").GetString());
+        Assert.Equal("P.301", rows.Single(row => row.GetProperty("studentCode").GetString() == "ITNEW06").GetProperty("examRoom").GetString());
+        var recordId = rows[0].GetProperty("id").GetString();
+
+        using var replace = await PostExamImportAsync(
+            client, token, exam.Id, "Candidates", "ReplaceAll", BuildItWorkbook(headers, changedRows));
+        Assert.Equal(HttpStatusCode.Conflict, replace.StatusCode);
+
+        var resultHeaders = ResultHeaders;
+        using var results = await PostExamImportAsync(
+            client, token, exam.Id, "Results", "ReplaceAll",
+            BuildItWorkbook(resultHeaders, ["1", "ITOLD01", "", "", "7", "8", "75", "Đạt", ""]));
+        results.EnsureSuccessStatusCode();
+
+        using var lockedData = await client.GetAsync($"/Admin/Exams/{exam.Id}/data?kind=Candidates");
+        using var lockedJson = JsonDocument.Parse(await lockedData.Content.ReadAsStringAsync());
+        Assert.Empty(lockedJson.RootElement.GetProperty("editableFields").EnumerateArray());
+
+        using var update = new HttpRequestMessage(HttpMethod.Put, $"/Admin/Exams/{exam.Id}/data/{recordId}")
+        {
+            Content = JsonContent.Create(new { values = new { examRoom = "P.999" } })
+        };
+        update.Headers.Add("RequestVerificationToken", token);
+        using var lockedUpdate = await client.SendAsync(update);
+        Assert.Equal(HttpStatusCode.Conflict, lockedUpdate.StatusCode);
+    }
 }

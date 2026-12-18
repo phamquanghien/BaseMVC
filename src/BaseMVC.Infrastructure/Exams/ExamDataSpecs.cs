@@ -704,7 +704,7 @@ internal static class ExamDataSpecs
             new("ExamRoom", "ExamRoom", "Phòng thi", "P.101"),
             new("RetentionNote", "RetentionNote", "Bảo lưu", ""),
             new("RetainedSection", "RetainedSection", "Phần bảo lưu", "")
-        ], enableScheduleEditing: true),
+        ], enableScheduleEditing: true, enableScheduleUpload: true),
         new ExamDataSpec<ItExamResult>(ExamDataFormat.ItStandard, ExamImportKind.Results,
         [
             .. StudentPrefix,
