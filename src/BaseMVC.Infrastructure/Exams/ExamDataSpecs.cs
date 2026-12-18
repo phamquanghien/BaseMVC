@@ -785,6 +785,7 @@ internal static class ExamDataSpecs
             new("ExamRoom", "ExamRoom", "Phòng thi", "P.101")
         ],
         enableScheduleEditing: true,
+        enableScheduleUpload: true,
         scheduleEditProperties:
         [
             nameof(ItBasicCertificateCandidate.Note),

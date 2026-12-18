@@ -57,4 +57,43 @@ public sealed partial class UserManagementEndpointTests
         Assert.Equal("001234567890", updatedRow.GetProperty("identityNumber").GetString());
         Assert.Equal("CC0001", updatedRow.GetProperty("candidateNumber").GetString());
     }
+
+    [Fact]
+    public async Task It_basic_certificate_schedule_upload_updates_existing_and_adds_new_without_changing_identity()
+    {
+        using var factory = new UserManagementWebApplicationFactory();
+        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+        await SignInAsync(client, factory.SuperAdminEmail, factory.SuperAdminPassword);
+        var token = await GetAntiforgeryTokenAsync(client);
+        var exam = await CreateExamWithFormatAsync(factory, client, token, ExamDataFormat.ItBasicCertificate);
+        var headers = new[]
+        {
+            "STT", "IdentityNumber", "CandidateNumber", "LastName", "FirstName", "DateOfBirth", "Gender",
+            "Ethnicity", "BirthProvince", "Note", "ExamDate", "Session", "ExamDuration", "ExamRoom"
+        };
+        using var initial = await PostExamImportAsync(
+            client, token, exam.Id, "Candidates", "ReplaceAll",
+            BuildItWorkbook(headers,
+                ["1", "001234567890", "CC0001", "Nguyễn Văn", "An", "01/01/2000", "Nam", "Kinh", "Hà Nội", "Cũ", "20/11/2026", "Ca 1", "09:00-11:00", "P.101"]));
+        initial.EnsureSuccessStatusCode();
+
+        using var upload = await PostExamImportAsync(
+            client, token, exam.Id, "Candidates", "UpsertSchedule",
+            BuildItWorkbook(headers,
+                ["1", "001234567890", "CC0001", "Tên đổi", "Sai", "02/02/2001", "Nữ", "Khác", "Khác", "Đổi lịch", "22/11/2026", "Ca 2", "13:00-15:00", "P.201"],
+                ["2", "001234567891", "CC0002", "Trần", "Bình", "02/02/2000", "Nam", "", "", "Mới", "23/11/2026", "Ca 3", "15:00-17:00", "P.301"]));
+        upload.EnsureSuccessStatusCode();
+        var result = await upload.Content.ReadFromJsonAsync<ExamImportResultDto>();
+        Assert.Equal(2, result!.ImportedCount);
+
+        using var page = await client.GetAsync($"/Admin/Exams/{exam.Id}/data?kind=Candidates&pageSize=10");
+        using var json = JsonDocument.Parse(await page.Content.ReadAsStringAsync());
+        var rows = json.RootElement.GetProperty("items").EnumerateArray().ToArray();
+        Assert.Equal(2, rows.Length);
+        var existing = rows.Single(row => row.GetProperty("identityNumber").GetString() == "001234567890");
+        Assert.Equal("P.201", existing.GetProperty("examRoom").GetString());
+        Assert.Equal("Nguyễn Văn", existing.GetProperty("lastName").GetString());
+        Assert.Equal("01/01/2000", existing.GetProperty("dateOfBirth").GetString());
+        Assert.Equal("P.301", rows.Single(row => row.GetProperty("identityNumber").GetString() == "001234567891").GetProperty("examRoom").GetString());
+    }
 }
