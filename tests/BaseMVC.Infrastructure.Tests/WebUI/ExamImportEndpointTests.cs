@@ -16,7 +16,7 @@ public sealed partial class UserManagementEndpointTests
         ["STT", "StudentCode", "LastName", "FirstName", "ExamDate", "Session", "ExamDuration", "ExamRoom", "RetentionNote", "RetainedSection"];
 
     private static readonly string[] ResultHeaders =
-        ["STT", "StudentCode", "LastName", "FirstName", "MultipleChoiceScore", "PracticalScore", "FinalScore", "Note"];
+        ["STT", "StudentCode", "LastName", "FirstName", "MultipleChoiceScore", "PracticalScore", "FinalScore", "Classification", "Note"];
 
     [Fact]
     public async Task Exam_import_endpoints_enforce_permissions()
@@ -195,10 +195,10 @@ public sealed partial class UserManagementEndpointTests
 
         var first = BuildItWorkbook(
             ResultHeaders,
-            ["1", "SV01", "Nguyễn", "An", "7,5", "8", "75.5", "Đạt"],
-            ["2", "SV02", "Trần", "Bình", "5", "5", "101", ""],
-            ["3", "SV03", "Lê", "Cường", "", "", "abc", ""],
-            ["4", "SV03", "Lê", "Cường", "", "", "", "Vắng"]);
+            ["1", "SV01", "Nguyễn", "An", "7,5", "8", "75.5", "Đạt", ""],
+            ["2", "SV02", "Trần", "Bình", "5", "5", "101", "Không đạt", ""],
+            ["3", "SV03", "Lê", "Cường", "", "", "abc", "", ""],
+            ["4", "SV03", "Lê", "Cường", "", "", "", "Vắng", ""]);
         using var firstResponse = await PostExamImportAsync(client, token, exam.Id, "Results", "ReplaceAll", first);
         Assert.Equal(HttpStatusCode.OK, firstResponse.StatusCode);
         var firstResult = await firstResponse.Content.ReadFromJsonAsync<ExamImportResultDto>();
@@ -213,8 +213,8 @@ public sealed partial class UserManagementEndpointTests
         await SetExamStatusAsync(factory, exam.Id, ExamStatus.Taken);
         using var addOnly = await PostExamImportAsync(client, token, exam.Id, "Results", "AddOnly", BuildItWorkbook(
             ResultHeaders,
-            ["1", "SV01", "Nguyễn", "An", "1", "1", "10", "Trùng"],
-            ["2", "SV02", "Trần", "Bình", "6", "6", "60", "Mới"]));
+            ["1", "SV01", "Nguyễn", "An", "1", "1", "10", "Trùng", ""],
+            ["2", "SV02", "Trần", "Bình", "6", "6", "60", "Mới", ""]));
         var addOnlyResult = await addOnly.Content.ReadFromJsonAsync<ExamImportResultDto>();
         Assert.NotNull(addOnlyResult);
         Assert.Equal(1, addOnlyResult.ImportedCount);
@@ -225,6 +225,7 @@ public sealed partial class UserManagementEndpointTests
         Assert.Equal(3, all.TotalCount);
         var first01 = all.Items.Single(item => item.StudentCode == "SV01");
         Assert.Equal("75.5", first01.FinalScore);
+        Assert.Equal("Đạt", first01.Classification);
         Assert.Equal("Họ", first01.LastName);
         Assert.Equal("Tên", first01.FirstName);
 
@@ -239,7 +240,7 @@ public sealed partial class UserManagementEndpointTests
 
         await SetExamStatusAsync(factory, exam.Id, ExamStatus.Taken);
         using var replace = await PostExamImportAsync(client, token, exam.Id, "Results", "ReplaceAll", BuildItWorkbook(
-            ResultHeaders, ["1", "SV03", "Lê", "Cường", "9", "9", "90", ""]));
+            ResultHeaders, ["1", "SV03", "Lê", "Cường", "9", "9", "90", "Xuất sắc", ""]));
         Assert.Equal(HttpStatusCode.OK, replace.StatusCode);
         var replaced = await client.GetFromJsonAsync<PagedResponse<ResultRow>>($"/Admin/Exams/{exam.Id}/data?kind=Results");
         Assert.Equal("SV03", Assert.Single(replaced!.Items).StudentCode);
@@ -254,7 +255,7 @@ public sealed partial class UserManagementEndpointTests
 
         await SetExamStatusAsync(factory, exam.Id, ExamStatus.NotStarted);
         using var early = await PostExamImportAsync(client, token, exam.Id, "Results", "AddOnly", BuildItWorkbook(
-            ResultHeaders, ["1", "SV01", "Nguyễn", "An", "5", "5", "50", ""]));
+            ResultHeaders, ["1", "SV01", "Nguyễn", "An", "5", "5", "50", "Đạt", ""]));
         Assert.Equal(HttpStatusCode.OK, early.StatusCode);
     }
 
@@ -409,5 +410,6 @@ public sealed partial class UserManagementEndpointTests
 
     private sealed record CandidateRow(string StudentCode, string LastName, string FirstName, string? ExamDate);
 
-    private sealed record ResultRow(string StudentCode, string LastName, string FirstName, string? FinalScore);
+    private sealed record ResultRow(
+        string StudentCode, string LastName, string FirstName, string? FinalScore, string? Classification);
 }

@@ -28,7 +28,7 @@ public static class ExamDataLimits
         "LastName" or "FirstName" => 200,
         "IdentityNumber" or "CandidateNumber" => 50,
         "RetentionExam" or "RetentionNote" or "RetainedSection" => 500,
-        "Listening" or "Reading" or "Writing" or "Speaking" or "FinalScore" or "MultipleChoiceScore" or "PracticalScore" => 50,
+        "Listening" or "Reading" or "Writing" or "Speaking" or "FinalScore" or "MultipleChoiceScore" or "PracticalScore" or "Classification" => 50,
         _ => 100
     };
 }

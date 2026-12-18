@@ -98,6 +98,7 @@ public sealed class ApplicationDbContext(DbContextOptions<ApplicationDbContext> 
             entity.Property(result => result.MultipleChoiceScore).HasMaxLength(ItExamResult.ScoreMaxLength);
             entity.Property(result => result.PracticalScore).HasMaxLength(ItExamResult.ScoreMaxLength);
             entity.Property(result => result.FinalScore).HasMaxLength(ItExamResult.ScoreMaxLength);
+            entity.Property(result => result.Classification).HasMaxLength(ItExamResult.ScoreMaxLength);
             entity.Property(result => result.Note).HasMaxLength(ItExamResult.NoteMaxLength);
             entity.Property(result => result.CreatedBy).HasMaxLength(450);
             entity.Property(result => result.LastModifiedBy).HasMaxLength(450);

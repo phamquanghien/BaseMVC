@@ -643,7 +643,8 @@ internal static class ExamDataSpecs
             .. StudentPrefix,
             new("MultipleChoiceScore", "MultipleChoiceScore", "Điểm trắc nghiệm", "7.5"),
             new("PracticalScore", "PracticalScore", "Điểm thực hành", "8"),
-            new("FinalScore", "FinalScore", "Điểm tổng", "75", ColType.Score100),
+            new("FinalScore", "FinalScore", "Điểm xếp loại", "75", ColType.Score100),
+            new("Classification", "Classification", "Xếp loại", "Đạt"),
             new("Note", "Note", "Ghi chú", "")
         ]),
         new ExamDataSpec<ItExamResult>(ExamDataFormat.ItStandardOnline, ExamImportKind.Results,
@@ -651,7 +652,8 @@ internal static class ExamDataSpecs
             .. StudentPrefix,
             new("MultipleChoiceScore", "MultipleChoiceScore", "Điểm trắc nghiệm", "7.5"),
             new("PracticalScore", "PracticalScore", "Điểm thực hành", "8"),
-            new("FinalScore", "FinalScore", "Điểm tổng", "75", ColType.Score100),
+            new("FinalScore", "FinalScore", "Điểm xếp loại", "75", ColType.Score100),
+            new("Classification", "Classification", "Xếp loại", "Đạt"),
             new("Note", "Note", "Ghi chú", "")
         ]),
         new ExamDataSpec<LanguageStandardOnlineSchedule>(ExamDataFormat.LanguageStandardOnline, ExamImportKind.Candidates,
