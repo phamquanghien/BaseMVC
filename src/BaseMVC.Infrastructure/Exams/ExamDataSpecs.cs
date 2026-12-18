@@ -874,7 +874,7 @@ internal static class ExamDataSpecs
             new("FinalScore", "FinalScore", "Điểm tổng", "8"),
             new("Group", "Group", "Nhóm", "01"),
             new("Note", "Note", "Ghi chú", "")
-        ]),
+        ], enableResultReview: true),
         new ExamDataSpec<ItBasicCertificateCandidate>(ExamDataFormat.ItBasicCertificate, ExamImportKind.Candidates,
         [
             .. IdentityPrefix,

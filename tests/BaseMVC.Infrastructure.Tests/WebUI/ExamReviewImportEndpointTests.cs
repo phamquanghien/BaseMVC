@@ -186,6 +186,42 @@ public sealed partial class UserManagementEndpointTests
             .GetProperty("finalScore").GetString());
     }
 
+    [Fact]
+    public async Task English_intensive_result_review_updates_existing_result()
+    {
+        using var factory = new UserManagementWebApplicationFactory();
+        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+        await SignInAsync(client, factory.SuperAdminEmail, factory.SuperAdminPassword);
+        var token = await GetAntiforgeryTokenAsync(client);
+        await SeedStudentsAsync(factory, "REVENG01", "REVENG02");
+        var exam = await CreateExamWithFormatAsync(factory, client, token, ExamDataFormat.EnglishIntensive);
+        var headers = new[]
+        {
+            "STT", "StudentCode", "LastName", "FirstName", "Cohort", "Attendance",
+            "FinalScore", "Group", "Note"
+        };
+
+        using var initial = await PostExamImportAsync(
+            client, token, exam.Id, "Results", "ReplaceAll",
+            BuildItWorkbook(headers,
+                ["1", "REVENG01", "", "", "K20", "8", "7", "01", "Cũ"],
+                ["2", "REVENG02", "", "", "K20", "9", "6", "02", "Giữ"]));
+        initial.EnsureSuccessStatusCode();
+
+        using var review = await PostExamImportAsync(
+            client, token, exam.Id, "Results", "ReviewResults",
+            BuildItWorkbook(headers,
+                ["1", "REVENG01", "", "", "K20", "10", "8.5", "03", "Phúc khảo"]));
+        review.EnsureSuccessStatusCode();
+
+        var rows = await GetAdminResultRowsAsync(client, exam.Id);
+        var reviewed = rows.Single(row => row.GetProperty("studentCode").GetString() == "REVENG01");
+        Assert.Equal("8.5", reviewed.GetProperty("finalScore").GetString());
+        Assert.Equal("03", reviewed.GetProperty("group").GetString());
+        Assert.Equal("6", rows.Single(row => row.GetProperty("studentCode").GetString() == "REVENG02")
+            .GetProperty("finalScore").GetString());
+    }
+
     private static async Task<JsonElement[]> GetAdminResultRowsAsync(HttpClient client, int examId)
     {
         using var response = await client.GetAsync($"/Admin/Exams/{examId}/data?kind=Results&pageSize=50");
