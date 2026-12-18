@@ -121,7 +121,7 @@ public sealed partial class UserManagementEndpointTests
         var resultHeaders = ResultHeaders;
         using var results = await PostExamImportAsync(
             client, token, exam.Id, "Results", "ReplaceAll",
-            BuildItWorkbook(resultHeaders, ["1", "ITOLD01", "", "", "7", "8", "75", "Đạt", ""]));
+            BuildItWorkbook(resultHeaders, ["1", "ITOLD01", "", "", "7", "8", "75", "Đạt"]));
         results.EnsureSuccessStatusCode();
 
         using var lockedData = await client.GetAsync($"/Admin/Exams/{exam.Id}/data?kind=Candidates");

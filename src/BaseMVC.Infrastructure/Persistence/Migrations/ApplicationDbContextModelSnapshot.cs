@@ -421,10 +421,6 @@ namespace BaseMVC.Infrastructure.Persistence.Migrations
                         .HasMaxLength(50)
                         .HasColumnType("TEXT");
 
-                    b.Property<string>("Note")
-                        .HasMaxLength(1000)
-                        .HasColumnType("TEXT");
-
                     b.Property<string>("PracticalScore")
                         .HasMaxLength(50)
                         .HasColumnType("TEXT");
