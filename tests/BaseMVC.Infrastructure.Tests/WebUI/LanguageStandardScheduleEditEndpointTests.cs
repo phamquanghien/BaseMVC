@@ -56,4 +56,41 @@ public sealed partial class UserManagementEndpointTests
         Assert.Equal("P.205", updatedRow.GetProperty("examRoom").GetString());
         Assert.Equal("LANGEDIT01", updatedRow.GetProperty("studentCode").GetString());
     }
+
+    [Fact]
+    public async Task Language_standard_schedule_upload_updates_existing_and_adds_new()
+    {
+        using var factory = new UserManagementWebApplicationFactory();
+        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+        await SignInAsync(client, factory.SuperAdminEmail, factory.SuperAdminPassword);
+        var token = await GetAntiforgeryTokenAsync(client);
+        await SeedStudentsAsync(factory, "LANGUP01", "LANGUP02");
+        var exam = await CreateExamWithFormatAsync(factory, client, token, ExamDataFormat.LanguageStandard);
+        var headers = new[]
+        {
+            "STT", "StudentCode", "LastName", "FirstName", "RetentionExam", "RetainedSection", "Note",
+            "ExamDate", "Session", "ExamRoom", "ExamDateSpeaking", "SessionSpeaking", "ExamRoomSpeaking"
+        };
+        using var initial = await PostExamImportAsync(
+            client, token, exam.Id, "Candidates", "ReplaceAll",
+            BuildItWorkbook(headers,
+                ["1", "LANGUP01", "", "", "", "", "", "20/11/2026", "Ca 1", "P.101", "21/11/2026", "Ca 1", "P.102"]));
+        initial.EnsureSuccessStatusCode();
+
+        using var upload = await PostExamImportAsync(
+            client, token, exam.Id, "Candidates", "UpsertSchedule",
+            BuildItWorkbook(headers,
+                ["1", "LANGUP01", "", "", "", "Nghe", "Đổi lịch", "22/11/2026", "Ca 2", "P.201", "23/11/2026", "Ca 2", "P.202"],
+                ["2", "LANGUP02", "", "", "", "", "Mới", "24/11/2026", "Ca 3", "P.301", "25/11/2026", "Ca 3", "P.302"]));
+        upload.EnsureSuccessStatusCode();
+        var result = await upload.Content.ReadFromJsonAsync<ExamImportResultDto>();
+        Assert.Equal(2, result!.ImportedCount);
+
+        using var page = await client.GetAsync($"/Admin/Exams/{exam.Id}/data?kind=Candidates&pageSize=10");
+        using var json = JsonDocument.Parse(await page.Content.ReadAsStringAsync());
+        Assert.Equal(2, json.RootElement.GetProperty("totalCount").GetInt32());
+        var rows = json.RootElement.GetProperty("items").EnumerateArray().ToArray();
+        Assert.Equal("P.202", rows.Single(row => row.GetProperty("studentCode").GetString() == "LANGUP01").GetProperty("examRoomSpeaking").GetString());
+        Assert.Equal("P.301", rows.Single(row => row.GetProperty("studentCode").GetString() == "LANGUP02").GetProperty("examRoom").GetString());
+    }
 }
