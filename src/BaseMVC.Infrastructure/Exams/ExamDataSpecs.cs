@@ -153,7 +153,7 @@ internal sealed class ExamDataSpec<T>(
             }
 
             foreach (var col in displayCols)
-                values[Key(col.Property!)] = Display(Prop(col.Property!).GetValue(row));
+                values[Key(col.Property!)] = DisplayValue(row, col);
             return (IReadOnlyDictionary<string, string?>)values;
         }).ToList();
 
@@ -278,7 +278,7 @@ internal sealed class ExamDataSpec<T>(
                 ["firstName"] = student.FirstName
             };
             foreach (var col in displayCols)
-                values[Key(col.Property!)] = Display(Prop(col.Property!).GetValue(row));
+                values[Key(col.Property!)] = DisplayValue(row, col);
             return new PublicExamLookupItem(examNames.GetValueOrDefault(row.ExamId, string.Empty), values);
         }).ToArray();
 
@@ -539,6 +539,32 @@ internal sealed class ExamDataSpec<T>(
     private static PropertyInfo Prop(string name) => typeof(T).GetProperty(name)!;
 
     private static void Set(T entity, string property, object? value) => Prop(property).SetValue(entity, value);
+
+    private string? DisplayValue(T row, Col col)
+    {
+        if (col.Property == "ValidUntil" && !ShouldDisplayValidUntil(row))
+            return null;
+
+        return Display(Prop(col.Property!).GetValue(row));
+    }
+
+    private bool ShouldDisplayValidUntil(T row)
+    {
+        var (property, requiredValue) = format switch
+        {
+            ExamDataFormat.ItStandard or ExamDataFormat.ItStandardOnline =>
+                ("Classification", "Đạt"),
+            ExamDataFormat.LanguageStandard or ExamDataFormat.LanguageStandardOnline =>
+                ("Result", "Đạt (Bậc 3)"),
+            _ => (string.Empty, string.Empty)
+        };
+
+        return property.Length > 0 &&
+            string.Equals(
+                (Prop(property).GetValue(row) as string)?.Trim(),
+                requiredValue,
+                StringComparison.OrdinalIgnoreCase);
+    }
 
     private static string? Display(object? value) => value switch
     {
