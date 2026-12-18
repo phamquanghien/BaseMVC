@@ -852,7 +852,7 @@ internal static class ExamDataSpecs
             .. SpeakingSchedule
         ], enableScheduleEditing: true, enableScheduleUpload: true),
         new ExamDataSpec<LanguageStandardResult>(ExamDataFormat.LanguageStandard, ExamImportKind.Results,
-            [.. StudentPrefix, .. LanguageScores]),
+            [.. StudentPrefix, .. LanguageScores], enableResultReview: true),
         new ExamDataSpec<LanguageStandardResult>(ExamDataFormat.LanguageStandardOnline, ExamImportKind.Results,
             [.. StudentPrefix, .. LanguageScores]),
         new ExamDataSpec<LanguagePlacementCandidate>(ExamDataFormat.LanguagePlacement, ExamImportKind.Candidates,
