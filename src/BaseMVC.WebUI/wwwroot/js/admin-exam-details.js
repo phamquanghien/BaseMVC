@@ -122,7 +122,7 @@
   };
   const noFormatMessage = "Loại kỳ thi này chưa được gán định dạng dữ liệu. Vui lòng gán ở mục Loại kỳ thi để nhập và xem danh sách thi/kết quả thi.";
   // Định dạng được suy ra từ loại kỳ thi của kỳ thi; cập nhật mỗi lần tải summary.
-  const state = { format: undefined, candidates: false, results: false };
+  const state = { format: undefined, status: undefined, candidates: false, results: false };
   const formatListeners = [];
 
   const loadSummary = async () => {
@@ -134,8 +134,10 @@
       const statusSelect = $("[data-status-select]");
       if (statusSelect instanceof HTMLSelectElement) statusSelect.value = summary.status;
       const supportsResults = summary.counts.some((count) => count.kind === "Results");
-      const changed = state.format !== summary.dataFormat || state.candidates !== summary.supportsCandidates || state.results !== supportsResults;
+      const changed = state.format !== summary.dataFormat || state.status !== summary.status ||
+        state.candidates !== summary.supportsCandidates || state.results !== supportsResults;
       state.format = summary.dataFormat;
+      state.status = summary.status;
       state.candidates = summary.supportsCandidates;
       state.results = supportsResults;
       const info = formatInfo[state.format];
@@ -284,6 +286,18 @@
       if (resultOption instanceof HTMLOptionElement) resultOption.disabled = !state.results;
       if (kind.value === "Candidates" && !state.candidates && state.results) kind.value = "Results";
       if (kind.value === "Results" && !state.results && state.candidates) kind.value = "Candidates";
+      const isScheduleUpdate = kind.value === "Candidates" && state.status === "ScheduleArranged";
+      const upsertOption = mode.querySelector('option[value="UpsertSchedule"]');
+      const replaceOption = mode.querySelector('option[value="ReplaceAll"]');
+      const addOption = mode.querySelector('option[value="AddOnly"]');
+      if (upsertOption instanceof HTMLOptionElement) {
+        upsertOption.disabled = !isScheduleUpdate;
+        upsertOption.textContent = "Cập nhật lịch thi theo file và thêm thí sinh mới";
+      }
+      if (replaceOption instanceof HTMLOptionElement) replaceOption.disabled = isScheduleUpdate;
+      if (addOption instanceof HTMLOptionElement) addOption.disabled = isScheduleUpdate;
+      if (isScheduleUpdate) mode.value = "UpsertSchedule";
+      else if (mode.value === "UpsertSchedule") mode.value = "ReplaceAll";
       const needsValidUntil = kind.value === "Results" && ["ItStandard", "ItStandardOnline", "LanguageStandard", "LanguageStandardOnline"].includes(state.format);
       if (validUntilField instanceof HTMLElement) validUntilField.classList.toggle("hidden", !needsValidUntil);
       hint.textContent = kind.value === "Candidates"
@@ -295,9 +309,17 @@
             ? "Lịch thi online được nhập khi kỳ thi ở trạng thái “Chưa bắt đầu”, “Mở đăng ký”, “Đã hoàn thành đăng ký” hoặc “Chờ xếp lịch thi”; sau khi nhập kỳ thi chuyển sang “Đã xếp lịch thi”."
           : "Danh sách thi nhập được khi kỳ thi ở trạng thái “Chưa bắt đầu”, “Mở đăng ký”, “Đã hoàn thành đăng ký” hoặc “Chờ xếp lịch thi”; sau khi nhập kỳ thi chuyển sang “Đã xếp lịch thi”."
         : "Kết quả thi nhập được khi kỳ thi ở trạng thái từ “Chưa bắt đầu” đến “Đã thi (Chờ kết quả)”; sau khi nhập kỳ thi chuyển sang “Đã nhập kết quả”.";
+      if (isScheduleUpdate) {
+        hint.textContent += " Các dòng trong file sẽ cập nhật lịch thi hiện có hoặc thêm thí sinh mới; dữ liệu không có trong file được giữ nguyên.";
+      }
       template.href = `${config.templateUrl}?kind=${encodeURIComponent(kind.value)}`;
       template.classList.toggle("hidden", !state.format);
-      submit.disabled = isImporting || !state.format || (kind.value === "Candidates" ? !state.candidates : !state.results);
+      const candidatesAllowed = state.status !== undefined && [
+        "NotStarted", "RegistrationOpen", "RegistrationCompleted", "AwaitingSchedule", "ScheduleArranged"
+      ].includes(state.status);
+      const resultsAllowed = state.status !== undefined && !["ResultsEntered", "Completed"].includes(state.status);
+      submit.disabled = isImporting || !state.format ||
+        (kind.value === "Candidates" ? !state.candidates || !candidatesAllowed : !state.results || !resultsAllowed);
     };
     kind.addEventListener("change", updateHint);
     formatListeners.push(() => {
@@ -343,7 +365,7 @@
         showError(importError, error.message || "Không thể import file.");
       } finally {
         isImporting = false;
-        submit.disabled = !state.format || (kind.value === "Candidates" ? !state.candidates : !state.results);
+        updateHint();
       }
     });
   }

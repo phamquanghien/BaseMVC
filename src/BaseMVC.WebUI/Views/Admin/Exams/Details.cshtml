@@ -76,6 +76,7 @@
                         <select class="select select-bordered w-full" data-import-mode>
                             <option value="ReplaceAll">Thay thế toàn bộ dữ liệu cũ</option>
                             <option value="AddOnly">Chỉ thêm mới, bỏ qua dòng trùng</option>
+                            <option value="UpsertSchedule">Cập nhật lịch thi theo file và thêm thí sinh mới</option>
                         </select>
                     </label>
                 </div>
@@ -128,7 +129,7 @@
                     <button class="btn btn-sm btn-circle btn-ghost absolute right-3 top-3" aria-label="Đóng">✕</button>
                 </form>
                 <h2 class="text-xl font-bold">Sửa lịch thi</h2>
-                <p class="mt-2 text-sm text-base-content/70">Chỉ các thông tin lịch thi được cập nhật; hồ sơ thí sinh được giữ nguyên.</p>
+                <p class="mt-2 text-sm text-base-content/70">Chỉ được sửa khi kỳ thi ở trạng thái “Đã xếp lịch thi” và chưa nhập kết quả. Hồ sơ thí sinh được giữ nguyên.</p>
                 <div class="alert alert-error mt-4 hidden" role="alert" data-schedule-edit-error></div>
                 <div class="mt-5 grid gap-4 sm:grid-cols-2" data-schedule-edit-fields></div>
                 <div class="modal-action">

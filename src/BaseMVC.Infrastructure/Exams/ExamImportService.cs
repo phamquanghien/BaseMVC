@@ -47,8 +47,29 @@ public sealed class ExamImportService(ApplicationDbContext dbContext, IAuditLogW
         var exam = await dbContext.Exams.FirstOrDefaultAsync(item => item.Id == examId, cancellationToken);
         if (exam is null) return ExamImportOutcome.NotFound(ExamNotFoundMessage);
 
-        if (kind == ExamImportKind.Candidates && exam.Status > ExamStatus.AwaitingSchedule)
-            return ExamImportOutcome.Conflict("Chỉ được nhập danh sách thi khi kỳ thi ở trạng thái \"Chưa bắt đầu\", \"Mở đăng ký\", \"Đã hoàn thành đăng ký\" hoặc \"Chờ xếp lịch thi\".");
+        if (kind == ExamImportKind.Candidates)
+        {
+            if (exam.Status == ExamStatus.ScheduleArranged)
+            {
+                if (!spec.SupportsScheduleUpload)
+                    return ExamImportOutcome.Conflict("Định dạng kỳ thi này chưa hỗ trợ cập nhật lịch thi từ Excel.");
+                if (mode != ExamImportMode.UpsertSchedule)
+                    return ExamImportOutcome.Conflict("Kỳ thi đã xếp lịch. Vui lòng dùng chế độ \"Cập nhật lịch thi từ Excel\".");
+                if (!await CanEditScheduleAsync(exam, cancellationToken))
+                    return ExamImportOutcome.Conflict("Không thể sửa lịch thi sau khi đã nhập kết quả thi.");
+            }
+            else if (exam.Status <= ExamStatus.AwaitingSchedule)
+            {
+                if (mode == ExamImportMode.UpsertSchedule)
+                    return ExamImportOutcome.Conflict("Chỉ được cập nhật lịch thi từ Excel khi kỳ thi ở trạng thái \"Đã xếp lịch thi\".");
+            }
+            else
+            {
+                return ExamImportOutcome.Conflict("Chỉ được nhập danh sách thi khi kỳ thi ở trạng thái \"Chưa bắt đầu\", \"Mở đăng ký\", \"Đã hoàn thành đăng ký\" hoặc \"Chờ xếp lịch thi\"; hoặc cập nhật lịch thi khi đã xếp lịch.");
+            }
+        }
+        if (mode == ExamImportMode.UpsertSchedule && kind != ExamImportKind.Candidates)
+            return ExamImportOutcome.BadRequest("Chế độ cập nhật lịch thi chỉ áp dụng cho danh sách thi.");
         if (kind == ExamImportKind.Results && exam.Status > ExamStatus.Taken)
             return ExamImportOutcome.Conflict("Chỉ được nhập kết quả thi khi kỳ thi ở trạng thái \"Chưa bắt đầu\", \"Mở đăng ký\", \"Đã hoàn thành đăng ký\", \"Chờ xếp lịch thi\", \"Đã xếp lịch thi\" hoặc \"Đã thi (Chờ kết quả)\".");
 
@@ -107,8 +128,15 @@ public sealed class ExamImportService(ApplicationDbContext dbContext, IAuditLogW
     {
         var resolved = await ResolveSpecAsync(examId, kind, cancellationToken);
         if (resolved.Spec is null) return new ExamDataOutcome<ExamDataPage>(resolved.StatusCode, Error: resolved.Error);
-        return ExamDataOutcome<ExamDataPage>.Success(
-            await resolved.Spec.SearchAsync(dbContext, examId, search, page, pageSize, cancellationToken));
+        var data = await resolved.Spec.SearchAsync(dbContext, examId, search, page, pageSize, cancellationToken);
+        if (kind == ExamImportKind.Candidates)
+        {
+            var exam = await dbContext.Exams.FirstOrDefaultAsync(item => item.Id == examId, cancellationToken);
+            if (exam is null) return new ExamDataOutcome<ExamDataPage>(404, Error: ExamNotFoundMessage);
+            if (!resolved.Spec.SupportsScheduleEditing || !await CanEditScheduleAsync(exam, cancellationToken))
+                data = data with { EditableFields = [] };
+        }
+        return ExamDataOutcome<ExamDataPage>.Success(data);
     }
 
     public async Task<ExamDataOutcome<bool>> UpdateScheduleAsync(
@@ -118,7 +146,28 @@ public sealed class ExamImportService(ApplicationDbContext dbContext, IAuditLogW
         var resolved = await ResolveSpecAsync(examId, ExamImportKind.Candidates, cancellationToken);
         if (resolved.Spec is null)
             return new ExamDataOutcome<bool>(resolved.StatusCode, Error: resolved.Error);
+        var exam = await dbContext.Exams.FirstOrDefaultAsync(item => item.Id == examId, cancellationToken);
+        if (exam is null)
+            return ExamDataOutcome<bool>.NotFound(ExamNotFoundMessage);
+        if (!resolved.Spec.SupportsScheduleEditing || exam.Status != ExamStatus.ScheduleArranged)
+            return ExamDataOutcome<bool>.Conflict("Chỉ được sửa lịch thi khi kỳ thi ở trạng thái \"Đã xếp lịch thi\" và chưa nhập kết quả.");
+        if (!await CanEditScheduleAsync(exam, cancellationToken))
+            return ExamDataOutcome<bool>.Conflict("Không thể sửa lịch thi sau khi đã nhập kết quả thi.");
         return await resolved.Spec.UpdateScheduleAsync(
             dbContext, examId, recordId, values, actorUserId, cancellationToken);
+    }
+
+    private async Task<bool> CanEditScheduleAsync(Exam exam, CancellationToken cancellationToken)
+    {
+        if (exam.Status != ExamStatus.ScheduleArranged) return false;
+        if (exam.ExamTypeId == 0) return false;
+
+        var format = await dbContext.ExamTypes.AsNoTracking()
+            .Where(item => item.Id == exam.ExamTypeId)
+            .Select(item => item.DataFormat)
+            .SingleOrDefaultAsync(cancellationToken);
+        if (format is null) return false;
+        var resultSpec = ExamDataSpecs.Find(format.Value, ExamImportKind.Results);
+        return resultSpec is null || await resultSpec.CountAsync(dbContext, exam.Id, cancellationToken) == 0;
     }
 }

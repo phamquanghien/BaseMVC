@@ -12,7 +12,10 @@ public enum ExamImportMode
     ReplaceAll,
 
     /// <summary>Giữ dữ liệu cũ, bỏ qua thí sinh đã có trong kỳ thi.</summary>
-    AddOnly
+    AddOnly,
+
+    /// <summary>Cập nhật lịch thi của thí sinh đã có và thêm thí sinh mới, không xóa các dòng ngoài file.</summary>
+    UpsertSchedule
 }
 
 public sealed record ExamImportRowError(int Row, string Message);

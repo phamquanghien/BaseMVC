@@ -30,6 +30,10 @@ internal interface IExamDataSpec
 
     bool SupportsStudentLookup { get; }
 
+    bool SupportsScheduleEditing { get; }
+
+    bool SupportsScheduleUpload { get; }
+
     IReadOnlyList<Col> Cols { get; }
 
     Task<ExamImportOutcome> ImportAsync(
@@ -60,6 +64,7 @@ internal sealed class ExamDataSpec<T>(
     ExamImportKind kind,
     IReadOnlyList<Col> cols,
     bool enableScheduleEditing = false,
+    bool enableScheduleUpload = false,
     IReadOnlyCollection<string>? scheduleEditProperties = null) : IExamDataSpec
     where T : ExamRecord, new()
 {
@@ -71,6 +76,10 @@ internal sealed class ExamDataSpec<T>(
     public ExamImportKind Kind => kind;
 
     public bool SupportsStudentLookup => IsStudentBased;
+
+    public bool SupportsScheduleEditing => enableScheduleEditing;
+
+    public bool SupportsScheduleUpload => enableScheduleEditing && enableScheduleUpload;
 
     public IReadOnlyList<Col> Cols => cols;
 
@@ -315,8 +324,22 @@ internal sealed class ExamDataSpec<T>(
             }
         }
 
+        var existingRows = mode == ExamImportMode.UpsertSchedule
+            ? await set.Where(item => item.ExamId == exam.Id).ToListAsync(cancellationToken)
+            : [];
+        var existingByStudent = existingRows
+            .Where(_ => IsStudentBased)
+            .ToDictionary(row => ((StudentExamRecord)(ExamRecord)row).StudentId);
+        var existingByIdentity = existingRows
+            .Where(_ => !IsStudentBased)
+            .ToDictionary(row => (string)Prop("IdentityNumber").GetValue(row)!, StringComparer.OrdinalIgnoreCase);
+        var existingByCandidate = existingRows
+            .Where(_ => !IsStudentBased)
+            .ToDictionary(row => (string)Prop("CandidateNumber").GetValue(row)!, StringComparer.OrdinalIgnoreCase);
+
         var errors = new List<ExamImportRowError>();
         var entities = new List<T>();
+        var updatedCount = 0;
         var totalRows = 0;
 
         for (var rowNumber = 2; rowNumber <= lastRow; rowNumber++)
@@ -375,6 +398,50 @@ internal sealed class ExamDataSpec<T>(
                 continue;
             }
 
+            if (mode == ExamImportMode.UpsertSchedule)
+            {
+                T? existing = null;
+                if (IsStudentBased)
+                {
+                    existingByStudent.TryGetValue(
+                        ((StudentExamRecord)(object)entity).StudentId, out existing);
+                }
+                else
+                {
+                    var identity = (string)Prop("IdentityNumber").GetValue(entity)!;
+                    var candidate = (string)Prop("CandidateNumber").GetValue(entity)!;
+                    existingByIdentity.TryGetValue(identity, out var identityMatch);
+                    existingByCandidate.TryGetValue(candidate, out var candidateMatch);
+                    if (identityMatch is not null && candidateMatch is not null && !ReferenceEquals(identityMatch, candidateMatch))
+                    {
+                        errors.Add(new ExamImportRowError(rowNumber,
+                            "Số CCCD và Số báo danh trong file thuộc hai thí sinh khác nhau đã có trong kỳ thi."));
+                        continue;
+                    }
+
+                    if (identityMatch is not null || candidateMatch is not null)
+                    {
+                        existing = identityMatch ?? candidateMatch;
+                        if (identityMatch is null || candidateMatch is null)
+                        {
+                            errors.Add(new ExamImportRowError(rowNumber,
+                                "Số CCCD và Số báo danh phải cùng thuộc về thí sinh đã có trong kỳ thi."));
+                            continue;
+                        }
+                    }
+                }
+
+                if (existing is not null)
+                {
+                    foreach (var col in EditableScheduleCols)
+                        Set(existing, col.Property!, Prop(col.Property!).GetValue(entity));
+                    existing.LastModifiedBy = actorUserId;
+                    existing.LastModifiedAtUtc = DateTimeOffset.UtcNow;
+                    updatedCount++;
+                    continue;
+                }
+            }
+
             entities.Add(entity);
         }
 
@@ -382,7 +449,7 @@ internal sealed class ExamDataSpec<T>(
             return ExamImportOutcome.BadRequest("File không có dòng dữ liệu nào (dòng đầu tiên là tiêu đề).");
 
         // With no valid row there is nothing to save, so existing data is never wiped by a bad file.
-        if (entities.Count == 0)
+        if (entities.Count == 0 && updatedCount == 0)
             return ExamImportOutcome.Success(new ExamImportResult(totalRows, 0, errors));
 
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
@@ -405,7 +472,7 @@ internal sealed class ExamDataSpec<T>(
             return ExamImportOutcome.BadRequest("Dữ liệu đã thay đổi trong lúc import (trùng thí sinh hoặc kỳ thi bị xóa). Vui lòng thử lại.");
         }
 
-        return ExamImportOutcome.Success(new ExamImportResult(totalRows, entities.Count, errors));
+        return ExamImportOutcome.Success(new ExamImportResult(totalRows, entities.Count + updatedCount, errors));
     }
 
     public byte[] BuildTemplate()
