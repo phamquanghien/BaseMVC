@@ -1,13 +1,16 @@
 using BaseMVC.Application.Accounts;
 using MediatR;
 using BaseMVC.Infrastructure.Identity;
+using BaseMVC.Infrastructure.Auditing;
 using BaseMVC.WebUI.Email;
 using BaseMVC.WebUI.Models.Account;
 using BaseMVC.WebUI.Security;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
+using System.Security.Claims;
 
 namespace BaseMVC.WebUI.Controllers;
 
@@ -15,6 +18,9 @@ namespace BaseMVC.WebUI.Controllers;
 public sealed class AccountController(
     ISender sender,
     UserManager<ApplicationUser> userManager,
+    SignInManager<ApplicationUser> signInManager,
+    IAuditLogWriter auditLogWriter,
+    IConfiguration configuration,
     IOptions<EmailOptions> emailOptions,
     ILogger<AccountController> logger) : Controller
 {
@@ -27,7 +33,114 @@ public sealed class AccountController(
             return RedirectToLocal(returnUrl);
         }
 
+        ViewData["MicrosoftLoginEnabled"] = !string.IsNullOrWhiteSpace(
+            configuration["Authentication:Microsoft:TenantId"]);
+        ViewData["ExternalLoginError"] = TempData["ExternalLoginError"];
         return View(new LoginViewModel { ReturnUrl = returnUrl });
+    }
+
+    [AllowAnonymous]
+    [HttpGet]
+    public IActionResult ExternalLogin(string? returnUrl = null)
+    {
+        if (string.IsNullOrWhiteSpace(configuration["Authentication:Microsoft:TenantId"]))
+        {
+            return NotFound();
+        }
+
+        var properties = signInManager.ConfigureExternalAuthenticationProperties(
+            "Microsoft",
+            Url.Action(nameof(ExternalLoginCallback), new { returnUrl })!);
+        return Challenge(properties, "Microsoft");
+    }
+
+    [AllowAnonymous]
+    [HttpGet]
+    public async Task<IActionResult> ExternalLoginCallback(string? returnUrl = null)
+    {
+        var info = await signInManager.GetExternalLoginInfoAsync();
+        var expectedTenantId = configuration["Authentication:Microsoft:TenantId"];
+        var tenantClaim = info?.Principal.FindFirstValue("tid");
+        if (info is null || !string.Equals(tenantClaim, expectedTenantId, StringComparison.OrdinalIgnoreCase))
+        {
+            await HttpContext.SignOutAsync(IdentityConstants.ExternalScheme);
+            TempData["ExternalLoginError"] = "Không thể xác thực tài khoản Microsoft thuộc tổ chức đã cấu hình.";
+            return RedirectToAction(nameof(Login), new { returnUrl });
+        }
+
+        var user = await userManager.FindByLoginAsync(info.LoginProvider, info.ProviderKey);
+        if (user is null)
+        {
+            var email = info.Principal.FindFirstValue(ClaimTypes.Email)
+                ?? info.Principal.FindFirstValue("email")
+                ?? info.Principal.FindFirstValue("preferred_username");
+            if (string.IsNullOrWhiteSpace(email))
+            {
+                await HttpContext.SignOutAsync(IdentityConstants.ExternalScheme);
+                TempData["ExternalLoginError"] = "Tài khoản Microsoft không cung cấp địa chỉ email để tạo tài khoản.";
+                return RedirectToAction(nameof(Login), new { returnUrl });
+            }
+
+            user = await userManager.FindByEmailAsync(email);
+            if (user is not null && !user.EmailConfirmed)
+            {
+                await HttpContext.SignOutAsync(IdentityConstants.ExternalScheme);
+                TempData["ExternalLoginError"] =
+                    "Email này đã tồn tại nhưng chưa xác nhận. Vui lòng đăng nhập bằng mật khẩu trước hoặc liên hệ quản trị viên để liên kết tài khoản.";
+                return RedirectToAction(nameof(Login), new { returnUrl });
+            }
+
+            if (user is null)
+            {
+                user = new ApplicationUser
+                {
+                    UserName = email,
+                    Email = email,
+                    EmailConfirmed = false
+                };
+                var createResult = await userManager.CreateAsync(user);
+                if (!createResult.Succeeded)
+                {
+                    await HttpContext.SignOutAsync(IdentityConstants.ExternalScheme);
+                    logger.LogWarning("Could not provision a Microsoft SSO account: {Errors}",
+                        string.Join("; ", createResult.Errors.Select(error => error.Code)));
+                    TempData["ExternalLoginError"] = "Không thể tạo tài khoản. Vui lòng liên hệ quản trị viên.";
+                    return RedirectToAction(nameof(Login), new { returnUrl });
+                }
+            }
+
+            var addLoginResult = await userManager.AddLoginAsync(user, info);
+            if (!addLoginResult.Succeeded)
+            {
+                await HttpContext.SignOutAsync(IdentityConstants.ExternalScheme);
+                logger.LogWarning("Could not link a Microsoft SSO account: {Errors}",
+                    string.Join("; ", addLoginResult.Errors.Select(error => error.Code)));
+                TempData["ExternalLoginError"] = "Không thể liên kết tài khoản Microsoft. Vui lòng liên hệ quản trị viên.";
+                return RedirectToAction(nameof(Login), new { returnUrl });
+            }
+        }
+
+        var signInResult = await signInManager.ExternalLoginSignInAsync(
+            info.LoginProvider,
+            info.ProviderKey,
+            isPersistent: false,
+            bypassTwoFactor: false);
+        await HttpContext.SignOutAsync(IdentityConstants.ExternalScheme);
+        if (!signInResult.Succeeded)
+        {
+            TempData["ExternalLoginError"] = signInResult.IsLockedOut
+                ? "Tài khoản đang bị khóa. Vui lòng liên hệ quản trị viên."
+                : "Không thể đăng nhập bằng tài khoản Microsoft này.";
+            return RedirectToAction(nameof(Login), new { returnUrl });
+        }
+
+        await auditLogWriter.WriteAsync(
+            AuditEventType.Login,
+            AuditOutcome.Succeeded,
+            actorUserId: user.Id,
+            targetUserId: user.Id,
+            cancellationToken: HttpContext.RequestAborted);
+        return RedirectToLocal(returnUrl);
     }
 
     [AllowAnonymous]

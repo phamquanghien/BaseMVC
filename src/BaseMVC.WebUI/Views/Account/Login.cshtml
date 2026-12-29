@@ -11,6 +11,19 @@
             <p class="mt-2 text-base-content/70">Đăng nhập bằng tài khoản đã được cấp.</p>
         </div>
 
+        @if (ViewData["MicrosoftLoginEnabled"] is true)
+        {
+            <a class="btn btn-outline w-full" asp-controller="Account" asp-action="ExternalLogin" asp-route-returnUrl="@Model.ReturnUrl">
+                Đăng nhập bằng Microsoft 365
+            </a>
+            <div class="divider">hoặc đăng nhập bằng tài khoản BaseMVC</div>
+        }
+
+        @if (ViewData["ExternalLoginError"] is string externalLoginError)
+        {
+            <div class="alert alert-error text-sm" role="alert">@externalLoginError</div>
+        }
+
         <form asp-controller="Account" asp-action="Login" method="post" asp-antiforgery="false" class="space-y-4">
             @Html.AntiForgeryToken()
             <input asp-for="ReturnUrl" type="hidden" />

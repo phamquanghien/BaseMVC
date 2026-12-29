@@ -68,6 +68,10 @@ jobs:
       FTP_TARGET_DIR: ${{ secrets.FTP_TARGET_DIR || '/httpdocs/' }}
       FTP_USERNAME: ${{ secrets.FTP_USERNAME }}
       FTP_PASSWORD: ${{ secrets.FTP_PASSWORD }}
+      MICROSOFT_TENANT_ID: ${{ secrets.MICROSOFT_TENANT_ID }}
+      MICROSOFT_CLIENT_ID: ${{ secrets.MICROSOFT_CLIENT_ID }}
+      MICROSOFT_CLIENT_SECRET: ${{ secrets.MICROSOFT_CLIENT_SECRET }}
+      MICROSOFT_REDIRECT_URI: ${{ vars.MICROSOFT_REDIRECT_URI }}
     steps:
       - name: Download publish artifact
         uses: actions/download-artifact@v4
@@ -108,6 +112,31 @@ jobs:
               environment_variables = ET.SubElement(asp_net_core, "environmentVariables")
 
           for name, value in values.items():
+              variable = next(
+                  (item for item in environment_variables.findall("environmentVariable")
+                   if item.get("name") == name),
+                  None,
+              )
+              if variable is None:
+                  variable = ET.SubElement(environment_variables, "environmentVariable")
+              variable.set("name", name)
+              variable.set("value", value)
+
+          microsoft_values = {
+              "Authentication__Microsoft__TenantId": os.environ.get("MICROSOFT_TENANT_ID", ""),
+              "Authentication__Microsoft__ClientId": os.environ.get("MICROSOFT_CLIENT_ID", ""),
+              "Authentication__Microsoft__ClientSecret": os.environ.get("MICROSOFT_CLIENT_SECRET", ""),
+              "Authentication__Microsoft__RedirectUri": os.environ.get("MICROSOFT_REDIRECT_URI", ""),
+          }
+          configured_microsoft_values = [value for value in microsoft_values.values() if value]
+          if configured_microsoft_values and len(configured_microsoft_values) != len(microsoft_values):
+              raise SystemExit(
+                  "Configure all GitHub Actions Microsoft SSO secrets and the redirect URI variable, or leave them all empty."
+              )
+
+          for name, value in microsoft_values.items():
+              if not value:
+                  continue
               variable = next(
                   (item for item in environment_variables.findall("environmentVariable")
                    if item.get("name") == name),

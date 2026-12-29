@@ -13,6 +13,7 @@ using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Options;
+using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 using System.Globalization;
 using System.Net;
 using System.Threading.RateLimiting;
@@ -23,6 +24,55 @@ builder.Services.AddControllersWithViews();
 builder.Services.AddHttpClient<IRecaptchaV3Verifier, RecaptchaV3Verifier>(client =>
     client.Timeout = TimeSpan.FromSeconds(8));
 builder.Services.AddInfrastructure(builder.Configuration);
+var microsoftAuthentication = builder.Configuration.GetSection("Authentication:Microsoft");
+var tenantId = microsoftAuthentication["TenantId"];
+var clientId = microsoftAuthentication["ClientId"];
+var clientSecret = microsoftAuthentication["ClientSecret"];
+var redirectUriValue = microsoftAuthentication["RedirectUri"];
+var microsoftSettings = new[] { tenantId, clientId, clientSecret, redirectUriValue };
+if (microsoftSettings.Any(value => !string.IsNullOrWhiteSpace(value))
+    && microsoftSettings.Any(string.IsNullOrWhiteSpace))
+{
+    throw new InvalidOperationException(
+        "Microsoft SSO requires Authentication:Microsoft:TenantId, ClientId, ClientSecret, and RedirectUri.");
+}
+
+if (microsoftSettings.All(value => !string.IsNullOrWhiteSpace(value)))
+{
+    if (!Uri.TryCreate(redirectUriValue, UriKind.Absolute, out var microsoftRedirectUri)
+        || (microsoftRedirectUri.Scheme != Uri.UriSchemeHttps
+            && !(microsoftRedirectUri.IsLoopback && microsoftRedirectUri.Scheme == Uri.UriSchemeHttp))
+        || !string.Equals(microsoftRedirectUri.AbsolutePath, "/signin-oidc", StringComparison.Ordinal)
+        || !string.IsNullOrEmpty(microsoftRedirectUri.Query)
+        || !string.IsNullOrEmpty(microsoftRedirectUri.Fragment))
+    {
+        throw new InvalidOperationException(
+            "Authentication:Microsoft:RedirectUri must be an HTTPS URL ending in /signin-oidc (HTTP is allowed for localhost).");
+    }
+
+    builder.Services.AddAuthentication()
+        .AddOpenIdConnect("Microsoft", options =>
+        {
+            options.Authority = $"https://login.microsoftonline.com/{tenantId}/v2.0";
+            options.ClientId = clientId;
+            options.ClientSecret = clientSecret;
+            options.SignInScheme = Microsoft.AspNetCore.Identity.IdentityConstants.ExternalScheme;
+            options.CallbackPath = "/signin-oidc";
+            options.ResponseType = OpenIdConnectResponseType.Code;
+            options.SaveTokens = false;
+            options.GetClaimsFromUserInfoEndpoint = true;
+            options.Scope.Clear();
+            options.Scope.Add("openid");
+            options.Scope.Add("profile");
+            options.Scope.Add("email");
+            options.TokenValidationParameters.NameClaimType = "name";
+            options.Events.OnRedirectToIdentityProvider = context =>
+            {
+                context.ProtocolMessage.RedirectUri = microsoftRedirectUri.AbsoluteUri;
+                return Task.CompletedTask;
+            };
+        });
+}
 builder.Services.Configure<ForwardedHeadersOptions>(options =>
 {
     var knownProxyAddresses = builder.Configuration

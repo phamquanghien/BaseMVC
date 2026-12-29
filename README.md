@@ -86,6 +86,43 @@ expose public self-registration. Sign-out is a protected POST request, and
 login and logout forms include ASP.NET Core Anti-Forgery tokens. Cookie
 challenges use `/Account/Login`; denied authorization uses
 `/Account/AccessDenied`.
+
+### Microsoft 365 single sign-on
+
+Microsoft 365 sign-in uses Microsoft Entra ID OpenID Connect and is enabled when
+all four settings below are configured. The authority is restricted to the
+configured tenant. Existing password sign-in remains available.
+
+- `Authentication__Microsoft__TenantId`: Entra tenant ID.
+- `Authentication__Microsoft__ClientId`: application (client) ID.
+- `Authentication__Microsoft__ClientSecret`: client secret value.
+- `Authentication__Microsoft__RedirectUri`: exact HTTPS callback URL ending
+  in `/signin-oidc` (localhost may use HTTP).
+
+For local development, set these values with User Secrets, for example:
+
+```sh
+dotnet user-secrets set "Authentication:Microsoft:TenantId" "<tenant-id>" --project src/BaseMVC.WebUI
+dotnet user-secrets set "Authentication:Microsoft:ClientId" "<client-id>" --project src/BaseMVC.WebUI
+dotnet user-secrets set "Authentication:Microsoft:ClientSecret" "<client-secret-value>" --project src/BaseMVC.WebUI
+dotnet user-secrets set "Authentication:Microsoft:RedirectUri" "https://localhost:7274/signin-oidc" --project src/BaseMVC.WebUI
+```
+
+Register the same redirect URI under the Entra app registration's Web platform.
+For the HTTP launch profile, use `http://localhost:5255/signin-oidc` in both
+places. Configure production in the GitHub `production` environment with the
+secrets `MICROSOFT_TENANT_ID`, `MICROSOFT_CLIENT_ID`, and
+`MICROSOFT_CLIENT_SECRET`, plus the variable `MICROSOFT_REDIRECT_URI`. The
+deploy workflow writes these as IIS runtime environment variables in the
+published `web.config`; configure all four or leave them unset to keep SSO
+disabled.
+
+On first sign-in, a local Identity account is created without a password and
+without roles or permissions. Its Microsoft login is stored in Identity's
+external-login table. A matching existing account is linked only when its
+email is already confirmed. Administrators can then grant roles and
+permissions through the existing user management screens.
+
 The application cookie is always marked `Secure`, is `HttpOnly`, and uses
 `SameSite=Lax`. It has a 14-day sliding expiration and is only issued over
 HTTPS; the application redirects HTTP requests to HTTPS. When TLS terminates
